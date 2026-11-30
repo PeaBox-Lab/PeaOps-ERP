@@ -1,24 +1,21 @@
 import React, { useState } from 'react';
-import { loadSession } from '../api';
+import { api } from '../api';
+
+type ProvisionResult = { id: number; code: string; name: string; admin_username: string; admin_password: string };
 
 export default function AddCompanyForm({ onDone }: { onDone?: (msg: string) => void }) {
   const [code, setCode] = useState(''); const [name, setName] = useState(''); const [currency, setCurrency] = useState('INR'); const [username, setUsername] = useState('admin'); const [display, setDisplay] = useState('Company Administrator');
-  const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [result, setResult] = useState<Record<string, unknown> | null>(null);
+  const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [result, setResult] = useState<ProvisionResult | null>(null);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setError(''); setResult(null);
-    const session = loadSession();
-    if (!session) { setError('Session expired'); setBusy(false); return; }
     try {
-      const res = await fetch('/api/v1/admin/companies/provision', {
+      const data = await api<ProvisionResult>('/admin/companies/provision', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}` },
         body: JSON.stringify({ code: code.toUpperCase().trim(), name: name.trim(), base_currency: currency.toUpperCase().trim(), admin_username: username.trim().toLowerCase() || 'admin', admin_display_name: display.trim() || 'Company Administrator' }),
       });
-      const data = await res.json() as Record<string, unknown>;
-      if (!res.ok) throw new Error((data as { detail?: string })?.detail ?? 'Create failed');
       setResult(data);
-      onDone?.(`Created company ${String(data.code)} with admin ${String(data.admin_username)}`);
+      onDone?.(`Created company ${data.code}`);
     } catch (err) { setError(err instanceof Error ? err.message : 'Create failed'); } finally { setBusy(false); }
   };
 
@@ -31,10 +28,10 @@ export default function AddCompanyForm({ onDone }: { onDone?: (msg: string) => v
       {result && (
         <div className="panel" style={{ background: '#def3e8', border: '1px solid #9edcc4' }}>
           <p className="eyebrow">CREDENTIALS — copy now</p>
-          <p><b>Company:</b> {String(result.code)} — {String(result.name)}</p>
-          <p><b>Admin user:</b> {String(result.admin_username)}</p>
-          <p><b>Admin password:</b> <code style={{ userSelect: 'all' }}>{String(result.admin_password)}</code></p>
-          <p className="muted">You won't see this password again. Share it securely, sign in at <code>/{String(result.id)}</code> using the login form, change it immediately.</p>
+          <p><b>Company:</b> {result.code} — {result.name} (ID #{result.id})</p>
+          <p><b>Admin user:</b> {result.admin_username}</p>
+          <p><b>Admin password:</b> <code style={{ userSelect: 'all' }}>{result.admin_password}</code> <button className="ghost small" onClick={() => void navigator.clipboard?.writeText(result.admin_password)}>Copy</button></p>
+          <p className="muted">You won't see this password again. Share it securely. On the sign-in screen enter Company ID <b>{result.id}</b>, then change the password immediately.</p>
         </div>
       )}
       <form onSubmit={submit} className="formGrid">

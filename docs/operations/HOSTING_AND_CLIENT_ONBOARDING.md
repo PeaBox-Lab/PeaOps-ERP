@@ -41,8 +41,9 @@ sudo ufw --force enable
 git clone <your-peaops-repo-url> peaops && cd peaops/deployment/server
 
 # 4. Configure and start (fills in secrets + certs automatically)
-./install.sh            # Ubuntu installer (creates .env, certs, builds, seeds demo, starts stack)
-# or manual: cp .env.example .env && edit .env, then docker compose -f docker-compose.production.yml up -d
+./install.sh            # Ubuntu installer (creates .env.production, certs, builds, starts stack; SEED_DEMO=true seeds demo)
+# or manual: cp .env.production.example .env.production && edit it, then:
+docker compose --env-file .env.production -f docker-compose.production.yml up -d
 ```
 
 The stack: Postgres 16 (internal) → `migrate` (Alembic upgrade head) → `api` (FastAPI/uvicorn) → `web` (nginx + SPA) → `proxy` (TLS termination, 80→443 redirect).
@@ -50,8 +51,8 @@ The stack: Postgres 16 (internal) → `migrate` (Alembic upgrade head) → `api`
 Verify:
 
 ```bash
-docker compose -f docker-compose.production.yml ps
-curl -k https://localhost/api/v1/health/ready   # {"status":"ready","database":"ok"}
+docker compose --env-file .env.production -f docker-compose.production.yml ps
+curl -k https://localhost:${HTTPS_PORT:-443}/api/v1/health/ready   # {"status":"ready","database":"ok"}
 ```
 
 ### TLS certificates
@@ -62,21 +63,30 @@ curl -k https://localhost/api/v1/health/ready   # {"status":"ready","database":"
   sudo certbot certonly --standalone -d erp.clientcorp.com
   sudo cp /etc/letsencrypt/live/erp.clientcorp.com/{fullchain.pem,privkey.pem} deployment/server/certs/
   ```
-  Renew: `sudo certbot renew --deploy-hook "docker restart server-proxy-1"`, or use a cron.
+  Renew by service name (the actual container is `<project>-proxy-1`, normally
+  `server-proxy-1`, and changes if you override the Compose project name):
+  ```bash
+  sudo certbot renew --deploy-hook "/usr/bin/docker compose --env-file /home/you/peaops/deployment/server/.env.production -f /home/you/peaops/deployment/server/docker-compose.production.yml restart proxy"
+  ```
 
 ### Backups
 `scripts/backup.sh` (pg_dump -Fc + sha256, 30-day retention). Schedule:
 
 ```bash
 sudo crontab -e
-# nightly 02:00
-0 2 * * * cd /home/you/peaops/deployment/server && POSTGRES_PASSWORD=$(grep POSTGRES_PASSWORD .env | cut -d= -f2) ./scripts/backup.sh >> /var/log/peaops-backup.log 2>&1
+# nightly 02:00 — source the env file instead of parsing it with cut:
+# 'cut -d= -f2' silently truncates passwords containing '=' padding.
+0 2 * * * cd /home/you/peaops/deployment/server && /bin/sh -c 'set -a; . ./.env.production; set +a; ./scripts/backup.sh' >> /var/log/peaops-backup.log 2>&1
 ```
 
-Test restore monthly with `scripts/restore.sh`. Off-site copy: rsync/S3/B2 the `backups/` folder out of the VM.
+`install.sh` / `install.ps1` write `.env.production` (the file used by Compose and
+the Makefile); a legacy `.env` is migrated automatically. Test restore monthly
+with `scripts/restore.sh` or `scripts/restore_drill.sh <archived-dump>`, and use
+`scripts/offsite_backup.sh` for encrypted S3-compatible off-site copies (set
+`BACKUP_ENCRYPTION_PASSPHRASE` and keep it in a secret manager).
 
 ### Upgrades
-`docker compose pull`, `docker compose build`, `docker compose up -d` — migrations run automatically via the `migrate` service. Rollback: `docs/operations/UPGRADE_AND_ROLLBACK.md`.
+Run `./scripts/upgrade.sh` (backs up, builds, updates and waits for readiness); migrations run automatically via the `migrate` service. To move to a tagged release from a clean tree: `./scripts/upgrade.sh v0.8.2`. Rollback: `docs/operations/UPGRADE_AND_ROLLBACK.md`.
 
 ## 4. Windows Server VM (2019/2022/2025)
 
@@ -101,7 +111,7 @@ git clone <your-peaops-repo-url> C:\peaops; cd C:\peaops\deployment\server
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-`install.ps1` generates secrets (`.env`), a self-signed cert, builds the images and starts the stack — identical to Linux. For HTTPS without the warning, use `win-acme` (`wacs.exe`) to obtain a Let's Encrypt cert, copy `fullchain.pem`/`privkey.pem` into `deployment/server/certs/`, restart `server-proxy-1`.
+`install.ps1` generates secrets (`.env.production`; legacy `.env` is migrated), a self-signed cert, builds the images and starts the stack — identical to Linux. Windows proxy ports default to 8080/8443. For HTTPS without the warning, use `win-acme` (`wacs.exe`) to obtain a Let's Encrypt cert, copy `fullchain.pem`/`privkey.pem` into `deployment/server/certs/`, then `docker compose --env-file deployment/server/.env.production -f deployment/server/docker-compose.production.yml restart proxy`.
 
 ### 4b. Native Windows (no Docker)
 More manual but no Docker needed:
@@ -141,7 +151,9 @@ Wrap uvicorn and the DB as services with NSSM or `pm2-service-studio` so they su
 5. **Hand over**: give the client the URL, their company ID, the admin credentials (force change on first use), `docs/help/HELP_TOPICS.md`, and `docs/USER_GUIDE.md`.
 6. **Verify**: login, create a quote, send it, convert to order, post an invoice, receive a payment — each must succeed.
 
-Per-client isolated stacks (model C): copy `deployment/server` per client, edit `.env` (different `POSTGRES_DB`/ports), run one compose project each: `docker compose -p client-a -f docker-compose.production.yml up -d`.
+Per-client isolated stacks (model C): copy `deployment/server` per client, edit `.env.production` (different `POSTGRES_DB`/ports), run one compose project each: `docker compose -p client-a --env-file .env.production -f docker-compose.production.yml up -d`.
+
+Optional operations: enable the localhost-only monitoring profile with `make monitor-up` (see `docs/operations/MONITORING_AND_MAINTENANCE.md`), run load smoke gates from `docs/operations/LOAD_TESTING.md`, or install the hidden desktop launcher from `deployment/desktop/README.md`.
 
 ## 6. Production checklist for client go-live
 
@@ -161,7 +173,7 @@ Per-client isolated stacks (model C): copy `deployment/server` per client, edit 
 - Data residency: model A/B keeps data on the client's VM; model C on your infra; model D is cloud.
 - Audit: every mutation is captured (`audit_events`, `security_events`, approval records).
 - Hardening: firewall closed to only 80/443/SSH, DB never exposed, strong password policy (12+ chars, symbol), optional MFA for everyone.
-- Do not put secrets in the repo — `.env` and `certs/` are git-ignored.
+- Do not put secrets in the repo — `.env`, `.env.production` and `certs/` are git-ignored.
 
 ## 8. Troubleshooting
 

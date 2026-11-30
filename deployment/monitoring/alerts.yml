@@ -2,20 +2,31 @@ groups:
   - name: peaops
     rules:
       - alert: PeaOpsApiDown
-        expr: pg_up == 0 or absent(peaops_build_info) or probe_success == 0
+        # 'up' is produced by Prometheus for every scrape target.
+        expr: up{job="peaops-api"} == 0 or absent(peaops_requests_total)
         for: 5m
         labels: { severity: critical }
         annotations:
-          summary: "PeaOps API or DB unreachable"
-          description: "No PeaOps metrics for 5m — investigate containers/network"
+          summary: "PeaOps API metrics unavailable"
+          description: "The API scrape target has been down or has not exposed peaops_requests_total for 5m."
+
+      - alert: PeaOpsPostgresDown
+        # pg_up comes from postgres_exporter (not from the API).
+        expr: pg_up == 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "PostgreSQL exporter cannot reach the database"
+          description: "pg_up has been 0 for 5m — check the db container and DATA_SOURCE_NAME."
 
       - alert: PeaOpsHighErrorRate
-        expr: rate(peaops_errors_total[5m]) > 5
+        # Both counters are exposed by GET /metrics/prometheus on the API.
+        expr: rate(peaops_errors_total[5m]) / clamp_min(rate(peaops_requests_total[5m]), 1) > 0.05
         for: 10m
         labels: { severity: warning }
         annotations:
-          summary: "Elevated 5xx responses"
-          description: "PeaOps error rate above threshold for 10m"
+          summary: "Elevated 5xx response ratio"
+          description: "More than 5% of sampled requests were 5xx for 10m."
 
       - alert: PeaOpsNoTraffic
         expr: rate(peaops_requests_total[5m]) == 0
@@ -23,3 +34,12 @@ groups:
         labels: { severity: info }
         annotations:
           summary: "No API traffic for 30m"
+          description: "Expected for idle pilots; investigate only if users report an outage."
+
+      - alert: PeaOpsScrapeTargetDown
+        expr: up == 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "A monitoring scrape target is down"
+          description: "Check the PrometheusTargets dashboard panel for the affected job."

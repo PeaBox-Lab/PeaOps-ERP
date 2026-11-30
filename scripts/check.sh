@@ -1,4 +1,3 @@
-
 #!/usr/bin/env bash
 set -e
 python -m compileall backend/app backend/tests backend/alembic

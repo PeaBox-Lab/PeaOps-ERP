@@ -1,30 +1,65 @@
 
+from datetime import datetime
+
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.db import get_db
-from app.domain.models import User, RolePermission, UserRole
+from app.domain.models import User, RolePermission, UserRole, AuthSession
 from .rules import decode_access_token, authorize
 
 bearer=HTTPBearer(auto_error=False)
 
 
-def current_principal(credentials:HTTPAuthorizationCredentials|None=Depends(bearer)):
-    if not credentials:raise HTTPException(401,'Authentication required')
-    try:return decode_access_token(credentials.credentials,settings.secret_key)
-    except ValueError as exc:raise HTTPException(401,str(exc))
+def validate_access_session(db: Session, payload: dict) -> dict:
+    """An access token is only usable while its issuing session is still active."""
+    session = db.scalar(select(AuthSession).where(AuthSession.token_id == payload["jti"]))
+    if not session or session.revoked_at or session.expires_at <= datetime.utcnow():
+        raise ValueError("Access session is no longer active")
+    return payload
 
 
-def require_permission(permission:str):
+def principal_from_token(db: Session, token: str) -> dict:
+    try:
+        payload = decode_access_token(token, settings.secret_key)
+        return validate_access_session(db, payload)
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(401, str(exc) or "Invalid access token")
+
+
+def current_principal(credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+                      db: Session = Depends(get_db)):
+    if not credentials:
+        raise HTTPException(401, 'Authentication required')
+    return principal_from_token(db, credentials.credentials)
+
+
+def require_permission(permission: str):
     def dependency(principal=Depends(current_principal)):
-        try:authorize(set(principal.get('permissions',[])),permission)
-        except PermissionError as exc:raise HTTPException(403,str(exc))
+        try:
+            authorize(set(principal.get('permissions', [])), permission)
+        except PermissionError as exc:
+            raise HTTPException(403, str(exc))
         return principal
     return dependency
 
 
-def permissions_for_user(db:Session,user_id:int):
-    q=(select(RolePermission.permission).join(UserRole,UserRole.role_id==RolePermission.role_id).where(UserRole.user_id==user_id))
+def is_wildcard(principal: dict) -> bool:
+    """Only platform admins may cross tenant boundaries; company admins stay tenant-bound."""
+    perms = set(principal.get('permissions', []))
+    return 'super_admin:*' in perms
+
+
+def principal_company_id(principal: dict) -> int | None:
+    try:
+        return int(principal.get('company_id'))
+    except (TypeError, ValueError):
+        return None
+
+
+def permissions_for_user(db: Session, user_id: int):
+    q = (select(RolePermission.permission).join(UserRole, UserRole.role_id == RolePermission.role_id)
+         .where(UserRole.user_id == user_id))
     return sorted(set(db.scalars(q).all()))

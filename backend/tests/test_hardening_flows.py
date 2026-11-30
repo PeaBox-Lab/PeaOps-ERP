@@ -1,0 +1,195 @@
+"""End-to-end proof for the critical hardening fixes."""
+import uuid
+from datetime import date
+from xml.etree import ElementTree
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.core.db import SessionLocal
+from app.domain.models import (
+    Account, ApprovalRecord, Company, Item, Party, Role, RolePermission,
+    User, UserRole, Project,
+)
+from app.main import app
+from app.security.mfa import totp_code
+from app.security.rules import hash_password
+
+client = TestClient(app)
+PASSWORD = "Admin@123456"
+
+
+def _seed_company(prefix: str, perms=("admin:*",)):
+    suffix = uuid.uuid4().hex[:8]
+    with SessionLocal() as db:
+        company = Company(code=f"{prefix}-{suffix}", name=f"{prefix} {suffix}", base_currency="INR")
+        db.add(company); db.flush()
+        role = Role(company_id=company.id, code="company_admin", name="Company Administrator", system_role=True)
+        db.add(role); db.flush()
+        for permission in perms:
+            db.add(RolePermission(role_id=role.id, permission=permission))
+        user = User(company_id=company.id, username="admin", display_name="Admin",
+                    password_hash=hash_password(PASSWORD))
+        db.add(user); db.flush()
+        db.add(UserRole(user_id=user.id, role_id=role.id))
+        db.commit()
+        return company.id, suffix
+
+
+def _auth(company_id: int, mfa_code: str | None = None):
+    payload = {"company_id": company_id, "username": "admin", "password": PASSWORD}
+    if mfa_code:
+        payload["mfa_code"] = mfa_code
+    r = client.post("/api/v1/auth/login", json=payload)
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+def _create_account(headers, company_id: int, code: str):
+    r = client.post("/api/v1/accounts", json={"company_id": company_id, "code": code,
+                                              "name": code, "account_type": "asset"}, headers=headers)
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+def test_mfa_setup_verify_and_principal_binding():
+    company_id, _ = _seed_company("MFA")
+    headers = _auth(company_id)
+
+    setup = client.get("/api/v1/auth/mfa/setup", headers=headers)
+    assert setup.status_code == 200, setup.text
+    secret = setup.json()["secret"]
+    assert setup.json()["enabled"] is False
+    # A pending secret is not enforced until the enrollment code is verified.
+    assert _auth(company_id)
+
+    verify = client.post("/api/v1/auth/mfa/verify", params={"code": totp_code(secret)}, headers=headers)
+    assert verify.status_code == 200, verify.text
+    assert client.post("/api/v1/auth/login", json={"company_id": company_id, "username": "admin",
+                                                    "password": PASSWORD}).status_code == 401
+
+    login = client.post("/api/v1/auth/login", json={"company_id": company_id, "username": "admin",
+                                                    "password": PASSWORD, "mfa_code": totp_code(secret)})
+    assert login.status_code == 200, login.text
+    enrolled_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    assert client.get("/api/v1/auth/mfa/setup", headers=enrolled_headers).status_code == 409
+
+    reset = client.post("/api/v1/auth/mfa/reset",
+                        params={"refresh_token": login.json()["refresh_token"]}, headers=enrolled_headers)
+    assert reset.status_code == 200, reset.text
+    # Reset revokes every active session for the user, including the one used to reset.
+    assert client.get("/api/v1/me/companies", headers=enrolled_headers).status_code == 401
+    assert _auth(company_id)
+
+
+def test_path_id_tenant_isolation_for_journal_and_project_tasks():
+    a_id, _ = _seed_company("ISOA")
+    b_id, suffix = _seed_company("ISOB")
+    ha, hb = _auth(a_id), _auth(b_id)
+
+    acc1 = _create_account(hb, b_id, f"BA{suffix}")
+    acc2 = _create_account(hb, b_id, f"BB{suffix}")
+    journal = client.post("/api/v1/journal-entries", json={
+        "company_id": b_id, "reference": f"ISO-JV-{suffix}", "description": "Tenant isolation",
+        "lines": [{"account_id": acc1, "debit": 100}, {"account_id": acc2, "credit": 100}],
+    }, headers=hb)
+    assert journal.status_code == 200, journal.text
+    entry_id = journal.json()["id"]
+
+    forbidden = client.post(f"/api/v1/journal-entries/{entry_id}/post?approval_id=1", json={}, headers=ha)
+    assert forbidden.status_code == 403, forbidden.text
+
+    project = client.post("/api/v1/projects", json={
+        "company_id": b_id, "code": f"ISO-P-{suffix}", "name": "Isolated project",
+        "start_date": str(date.today()),
+    }, headers=hb)
+    assert project.status_code == 200, project.text
+    assert client.get(f"/api/v1/projects/{project.json()['id']}/tasks", headers=ha).status_code == 403
+
+
+def test_work_order_requires_same_company_bom():
+    a_id, suffix_a = _seed_company("WOA")
+    b_id, suffix_b = _seed_company("WOB")
+    ha, hb = _auth(a_id), _auth(b_id)
+
+    item_a = client.post("/api/v1/items", json={"company_id": a_id, "sku": f"WA-{suffix_a}",
+                                                "name": "A item"}, headers=ha).json()["id"]
+    item_b = client.post("/api/v1/items", json={"company_id": b_id, "sku": f"WB-{suffix_b}",
+                                                "name": "B item"}, headers=hb).json()["id"]
+    bom_a = client.post("/api/v1/bill-of-materials", json={"company_id": a_id, "item_id": item_a,
+                                                           "revision": 1}, headers=ha).json()["id"]
+    bom_b = client.post("/api/v1/bill-of-materials", json={"company_id": b_id, "item_id": item_b,
+                                                           "revision": 1}, headers=hb).json()["id"]
+
+    payload = lambda bom_id: {"company_id": a_id, "number": f"WO-{suffix_a}", "bom_id": bom_id,
+                              "planned_date": str(date.today()), "quantity": 1}
+    assert client.post("/api/v1/work-orders", json=payload(bom_b), headers=ha).status_code == 404
+    assert client.post("/api/v1/work-orders", json=payload(999999), headers=ha).status_code == 404
+    no_bom = payload(bom_a); no_bom.pop("bom_id")
+    assert client.post("/api/v1/work-orders", json=no_bom, headers=ha).status_code == 422
+    assert client.post("/api/v1/work-orders", json=payload(bom_a), headers=ha).status_code == 200
+
+
+def test_e_invoice_xml_escapes_dynamic_text():
+    company_id, suffix = _seed_company("XML")
+    headers = _auth(company_id)
+    party = client.post("/api/v1/parties", json={"company_id": company_id, "party_type": "customer",
+                                                 "code": f"XP-{suffix}", "name": "Party & Co <trusted>"},
+                        headers=headers)
+    assert party.status_code == 200, party.text
+    invoice = client.post("/api/v1/invoices", json={
+        "company_id": company_id, "party_id": party.json()["id"], "invoice_type": "ar",
+        "number": f"INV & <{suffix}>", "invoice_date": str(date.today()),
+        "due_date": str(date.today()), "lines": [{"description": "Consulting <script>",
+                                                  "quantity": 1, "unit_price": 100, "tax_rate": 0}],
+    }, headers=headers)
+    assert invoice.status_code == 200, invoice.text
+
+    xml = client.get(f"/api/v1/invoices/{invoice.json()['id']}/e-invoice.xml", headers=headers)
+    assert xml.status_code == 200, xml.text
+    assert "&amp;" in xml.text and "&lt;script&gt;" in xml.text
+    assert "<script>" not in xml.text
+    ElementTree.fromstring(xml.text)
+
+
+def test_report_run_returns_real_data_and_row_count():
+    company_id, suffix = _seed_company("RPT")
+    headers = _auth(company_id)
+    acc1 = _create_account(headers, company_id, f"RA{suffix}")
+    acc2 = _create_account(headers, company_id, f"RB{suffix}")
+    journal = client.post("/api/v1/journal-entries", json={
+        "company_id": company_id, "reference": f"RPT-JV-{suffix}", "description": "Report data",
+        "lines": [{"account_id": acc1, "debit": 500}, {"account_id": acc2, "credit": 500}],
+    }, headers=headers)
+    assert journal.status_code == 200, journal.text
+    entry_id = journal.json()["id"]
+
+    with SessionLocal() as db:
+        db.add(ApprovalRecord(company_id=company_id, entity_type="journal_entry", entity_id=str(entry_id),
+                              action="journal_post", requested_by="maker", status="approved",
+                              approved_by="approver", version=1))
+        db.commit()
+    posted = client.post(f"/api/v1/journal-entries/{entry_id}/post?approval_id=1", json={}, headers=headers)
+    assert posted.status_code == 200, posted.text
+
+    run = client.post("/api/v1/reports/run", json={"company_id": company_id, "report_type": "trial_balance",
+                                                    "parameters": {}}, headers=headers)
+    assert run.status_code == 200, run.text
+    body = run.json()
+    assert body["row_count"] >= 2
+    assert any(row["code"] == f"RA{suffix}" for row in body["data"])
+    assert body["generated_by"].isdigit()
+
+
+def test_platform_permissions_are_not_inherited_by_company_admins():
+    admin_id, _ = _seed_company("ADM")
+    super_id, _ = _seed_company("SUP", perms=("super_admin:*",))
+    params = {"company_id": admin_id, "entity": "employees"}
+    body = "sku,name\nE-1,Example\n"
+
+    assert client.post("/api/v1/admin/bulk-import", params=params, json=body,
+                       headers=_auth(admin_id)).status_code == 403
+    allowed = client.post("/api/v1/admin/bulk-import", params=params, json=body,
+                          headers=_auth(super_id))
+    assert allowed.status_code == 400, allowed.text
+    assert "Unsupported entity" in allowed.json()["detail"]

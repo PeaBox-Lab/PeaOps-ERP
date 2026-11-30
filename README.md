@@ -1,18 +1,23 @@
 
-# PeaOps v0.8.2 — Approval Binding
+# PeaOps — market-aligned SME ERP (unreleased revamp)
 
-PeaOps v0.8.2 strengthens the Apache-2.0, GitHub-ready, on-prem Server-first ERP production foundation for controlled pilots.
+PeaOps is an Apache-2.0, GitHub-ready, on-prem/server-first ERP foundation for small and medium businesses. This branch adds the market-gap revamp on top of v0.8.2.
+
+## Latest revamp highlights
+
+- Market-gap audit and phased roadmap: `docs/audit/MARKET_GAP_AND_REVAMP_ROADMAP.md`.
+- HR/payroll foundation: employees, attendance, leave, PF/ESI/PT payroll, payslips, expense claims and project timesheets.
+- Path-ID tenant isolation, MFA/token/SSO hardening, safe GST XML/PDF, real report execution and GRN inventory postings.
+- Responsive UI fixes, protected downloads, PWA shell, role-aware navigation and guided HR forms.
+- Clean-VM installers, opt-in monitoring, load-test gates, backup/restore drills and a hidden-console desktop launcher.
+- 134 automated backend tests plus frontend type-check, production build and Playwright smoke coverage.
 
 ## v0.8.2 highlights
 
 - Central deny-by-default API permission policy.
 - Exact maker-checker approval binding for journal post, credit override, manual inventory adjustment and role assignment.
 - Refresh sessions with hashed tokens, expiry and logout revocation.
-- Maker-checker approval records for high-risk actions.
-- Selected role conflict/segregation validation.
-- Optimistic version checks that reject stale approval decisions.
-- Expanded pilot operations, session/access and SoD documentation.
-- 116 cumulative pure-rule tests across ERP, reporting, security and hardening.
+- Selected role conflict/segregation validation and optimistic approval version checks.
 
 ## Cumulative package
 
@@ -34,8 +39,25 @@ sudo SITE_DOMAIN=erp.example.com SEED_DEMO=true deployment/server/install.sh
 powershell -ExecutionPolicy Bypass -File deployment\server\install.ps1 -SiteDomain erp.example.com -SeedDemo
 ```
 
-Open `https://<your-domain>/` — sign in with company `1` / `admin` / `Admin@123456` (change it!).
-Verify with `curl -k https://localhost/api/v1/health/ready`.
+Both installers write `deployment/server/.env.production` (legacy `.env` files are migrated) and generate a strong superadmin password, printed once and stored there. Omit `SEED_DEMO=true` / `-SeedDemo` for a clean production install — demo credentials must never be enabled on a public server. With the demo seed enabled, sign in with company `1` / `admin` / `Admin@123456` and change the password immediately.
+Verify with `curl -k https://localhost/api/v1/health/ready`. Upgrade safely with `deployment/server/scripts/upgrade.sh`.
+
+## Hidden desktop launcher (Windows & Linux)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deployment\desktop\install-desktop-launcher.ps1
+```
+
+```bash
+bash deployment/desktop/install-desktop-launcher.sh
+```
+
+Creates desktop/Start Menu shortcuts that start and stop Docker with no visible
+console and open the browser only after the health check passes. Windows
+production defaults to `http://127.0.0.1:8080/` (install.ps1), the Linux demo
+proxy to `http://127.0.0.1:8090/`, and Linux production HTTPS to
+`https://127.0.0.1/`. Uninstall with `uninstall-desktop-launcher.ps1` / `.sh`.
+Details: `deployment/desktop/README.md`.
 
 ## Local UI development
 
@@ -56,4 +78,5 @@ UI: http://localhost:5173 · `/api` and `/metrics` are proxied to the local stac
 - Task-oriented help: `docs/help/HELP_TOPICS.md`
 - Hosting for clients (Linux & Windows VMs, tenancy, TLS, backups, client onboarding): `docs/operations/HOSTING_AND_CLIENT_ONBOARDING.md`
 - Production stack: `docs/operations/SERVER_DEPLOYMENT_GUIDE.md`
+- Backups/restore: `docs/operations/BACKUP_AND_RESTORE.md` · Monitoring: `docs/operations/MONITORING_AND_MAINTENANCE.md` · Load smoke: `docs/operations/LOAD_TESTING.md`
 - Roadmap: `docs/ROADMAP.md` · Feature catalog: `docs/FEATURE_CATALOG.md` · Advanced roadmap: `docs/ADVANCED_ROADMAP.md`

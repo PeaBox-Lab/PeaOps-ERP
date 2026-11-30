@@ -71,11 +71,11 @@ function InvoiceForm({ type, onDone }: { type: 'ar' | 'ap'; onDone: (m: string) 
 
 function PartyForm({ onDone }: { onDone: (m: string) => void }) {
   const [partyType, setPartyType] = useState<'customer' | 'supplier'>('customer');
-  const [code, setCode] = useState(''); const [name, setName] = useState(''); const [gstin, setGstin] = useState(''); const [credit, setCredit] = useState('100000');
+  const [code, setCode] = useState(''); const [name, setName] = useState(''); const [gstin, setGstin] = useState(''); const [address, setAddress] = useState(''); const [credit, setCredit] = useState('100000');
   const [error, setError] = useState(''); const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
   const submit = async () => {
     setBusy(true); setError(''); setMsg('');
-    try { const r = await api<Row>('/parties', { method: 'POST', body: JSON.stringify({ company_id: CID(), party_type: partyType, code, name, gstin: gstin || null, credit_limit: num(credit) }) }); const m = `${partyType === 'customer' ? 'Customer' : 'Supplier'} ${String(r.code)} created`; setMsg(m); onDone(m); setCode(''); setName(''); } catch (e) { setError(e instanceof Error ? e.message : 'Failed'); } finally { setBusy(false); }
+    try { const r = await api<Row>('/parties', { method: 'POST', body: JSON.stringify({ company_id: CID(), party_type: partyType, code, name, gstin: gstin || null, address: address || null, credit_limit: num(credit) }) }); const m = `${partyType === 'customer' ? 'Customer' : 'Supplier'} ${String(r.code)} created`; setMsg(m); onDone(m); setCode(''); setName(''); } catch (e) { setError(e instanceof Error ? e.message : 'Failed'); } finally { setBusy(false); }
   };
   return (
     <Shell title="New party" error={error} msg={msg} onSubmit={submit} busy={busy}>
@@ -84,6 +84,7 @@ function PartyForm({ onDone }: { onDone: (m: string) => void }) {
         <Field label="Code" value={code} onChange={setCode} required placeholder="CUST-002" />
         <Field label="Name" value={name} onChange={setName} required placeholder="Acme Retail Pvt Ltd" />
         <Field label="GSTIN (optional)" value={gstin} onChange={setGstin} placeholder="22AAAAA0000A1Z5" />
+        <Field label="Address (optional)" value={address} onChange={setAddress} placeholder="Flat, street, city, state, PIN" />
         <Field label="Credit limit (₹)" type="number" value={credit} onChange={setCredit} />
       </div>
     </Shell>
@@ -150,7 +151,13 @@ function LeadForm({ onDone }: { onDone: (m: string) => void }) {
   const [error, setError] = useState(''); const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
   const submit = async () => {
     setBusy(true); setError(''); setMsg('');
-    try { const r = await api<Row>('/leads', { method: 'POST', body: JSON.stringify({ company_id: CID(), name, email: email || null, phone: phone || null, source, owner: 'admin' }) }); const m = `Lead "${String(r.name)}" added`; setMsg(m); onDone(m); setName(''); setEmail(''); } catch (e) { setError(e instanceof Error ? e.message : 'Failed'); } finally { setBusy(false); }
+    try {
+      const qs = new URLSearchParams({ company_id: String(CID()), name, source, owner: 'admin' });
+      if (email) qs.set('email', email);
+      if (phone) qs.set('phone', phone);
+      const r = await api<Row>(`/leads?${qs.toString()}`, { method: 'POST' });
+      const m = `Lead "${String(r.name)}" added`; setMsg(m); onDone(m); setName(''); setEmail('');
+    } catch (e) { setError(e instanceof Error ? e.message : 'Failed'); } finally { setBusy(false); }
   };
   return (
     <Shell title="New lead" error={error} msg={msg} onSubmit={submit} busy={busy}>
@@ -172,7 +179,12 @@ function OpportunityForm({ onDone }: { onDone: (m: string) => void }) {
   useEffect(() => { if (!customerId && customers.length) setCustomerId(String(customers[0].id)); }, [customers.length]); // eslint-disable-line
   const submit = async () => {
     setBusy(true); setError(''); setMsg('');
-    try { const r = await api<Row>('/opportunities', { method: 'POST', body: JSON.stringify({ company_id: CID(), customer_id: customerId ? Number(customerId) : null, title, stage, amount: num(amount), probability: num(probability) }) }); const m = `Opportunity "${String(r.title)}" opened`; setMsg(m); onDone(m); setTitle(''); setAmount(''); } catch (e) { setError(e instanceof Error ? e.message : 'Failed'); } finally { setBusy(false); }
+    try {
+      const qs = new URLSearchParams({ company_id: String(CID()), title, stage, amount: String(num(amount)), probability: String(num(probability)) });
+      if (customerId) qs.set('customer_id', customerId);
+      const r = await api<Row>(`/opportunities?${qs.toString()}`, { method: 'POST' });
+      const m = `Opportunity "${String(r.title)}" opened`; setMsg(m); onDone(m); setTitle(''); setAmount('');
+    } catch (e) { setError(e instanceof Error ? e.message : 'Failed'); } finally { setBusy(false); }
   };
   return (
     <Shell title="New opportunity" error={error} msg={msg} onSubmit={submit} busy={busy}>

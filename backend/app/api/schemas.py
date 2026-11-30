@@ -445,11 +445,11 @@ class BillOfMaterialLineCreate(BaseModel):
 class WorkOrderCreate(BaseModel):
     company_id: int
     number: str
-    bom_id: int | None = None
+    bom_id: int = Field(..., description="BOM must belong to the same company")
     status: str = "draft"
     planned_date: date
     scheduled_date: date | None = None
-    quantity: Decimal = Field(default=Decimal("1"), ge=0)
+    quantity: Decimal = Field(default=Decimal("1"), gt=0)
 
 # Project schemas
 class ProjectCreate(BaseModel):
@@ -533,3 +533,135 @@ class TenantCreate(BaseModel):
     admin_username: str = Field(min_length=3, max_length=120)
     admin_display_name: str = Field(min_length=2, max_length=160)
     admin_password: str = Field(min_length=12, max_length=200)
+
+
+# ---- HR, payroll and project timesheets ----
+class DepartmentCreate(BaseModel):
+    company_id: int
+    code: str = Field(min_length=1, max_length=30)
+    name: str = Field(min_length=2, max_length=160)
+    parent_department_id: int | None = None
+    active: bool = True
+
+
+class DesignationCreate(BaseModel):
+    company_id: int
+    code: str = Field(min_length=1, max_length=30)
+    name: str = Field(min_length=2, max_length=160)
+    level: str = "individual_contributor"
+    active: bool = True
+
+
+class EmployeeCreate(BaseModel):
+    company_id: int
+    employee_code: str = Field(min_length=1, max_length=30)
+    first_name: str = Field(min_length=1, max_length=120)
+    last_name: str = ""
+    email: str | None = None
+    phone: str | None = None
+    department_id: int | None = None
+    designation_id: int | None = None
+    joining_date: date
+    date_of_birth: date | None = None
+    pan: str | None = Field(default=None, max_length=10)
+    uan: str | None = Field(default=None, max_length=12)
+    pf_applicable: bool = True
+    esi_applicable: bool = False
+    status: str = "active"
+
+
+class EmployeeUpdate(BaseModel):
+    first_name: str | None = None
+    last_name: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    department_id: int | None = None
+    designation_id: int | None = None
+    pan: str | None = None
+    uan: str | None = None
+    pf_applicable: bool | None = None
+    esi_applicable: bool | None = None
+    status: str | None = None
+
+
+class AttendanceCreate(BaseModel):
+    company_id: int
+    employee_id: int
+    work_date: date
+    status: Literal["present", "absent", "half_day", "leave", "holiday"] = "present"
+    hours: Decimal = Field(default=Decimal("8"), ge=0, le=24)
+    check_in: str | None = None
+    check_out: str | None = None
+    notes: str = ""
+
+
+class LeaveBalanceCreate(BaseModel):
+    company_id: int
+    employee_id: int
+    leave_type: str = Field(min_length=2, max_length=30)
+    year: int = Field(ge=2000, le=2100)
+    opening_balance: Decimal = Field(ge=0)
+
+
+class LeaveRequestCreate(BaseModel):
+    company_id: int
+    employee_id: int
+    leave_type: str = Field(min_length=2, max_length=30)
+    from_date: date
+    to_date: date
+    reason: str = ""
+
+
+class LeaveDecision(BaseModel):
+    approved: bool
+    decided_by: str = "system"
+
+
+class SalaryStructureCreate(BaseModel):
+    company_id: int
+    employee_id: int
+    effective_from: date
+    basic: Decimal = Field(default=Decimal("0"), ge=0)
+    hra: Decimal = Field(default=Decimal("0"), ge=0)
+    conveyance: Decimal = Field(default=Decimal("0"), ge=0)
+    special_allowance: Decimal = Field(default=Decimal("0"), ge=0)
+    other_allowances: Decimal = Field(default=Decimal("0"), ge=0)
+    pf_applicable: bool = True
+    esi_applicable: bool = False
+    professional_tax: Decimal = Field(default=Decimal("0"), ge=0)
+    income_tax: Decimal = Field(default=Decimal("0"), ge=0)
+    active: bool = True
+
+
+class PayrollRunCreate(BaseModel):
+    company_id: int
+    period_start: date
+    period_end: date
+    period_label: str | None = Field(default=None, max_length=20)
+
+
+class ExpenseClaimCreate(BaseModel):
+    company_id: int
+    employee_id: int
+    claim_date: date
+    category: str = Field(default="general", max_length=60)
+    amount: Decimal = Field(gt=0)
+    description: str = ""
+
+
+class ExpenseClaimDecision(BaseModel):
+    approved: bool
+    decided_by: str = "system"
+
+
+class ProjectTimeEntryCreate(BaseModel):
+    company_id: int
+    project_id: int
+    employee_id: int | None = None
+    task_id: int | None = None
+    work_date: date
+    hours: Decimal = Field(gt=0, le=24)
+    description: str = ""
+    billable: bool = True
+    hourly_rate: Decimal = Field(default=Decimal("0"), ge=0)
+    hourly_cost: Decimal = Field(default=Decimal("0"), ge=0)

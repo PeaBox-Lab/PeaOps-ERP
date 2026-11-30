@@ -1,13 +1,42 @@
 name: Release
 on:
   push: {tags: ['v*']}
-permissions: {contents: write}
+permissions: {contents: read}
 jobs:
+  tests:
+    uses: ./.github/workflows/build-test.yml
+  security:
+    uses: ./.github/workflows/security-scan.yml
   package:
+    needs: [tests, security]
     runs-on: ubuntu-latest
+    permissions: {contents: write}
     steps:
       - uses: actions/checkout@v4
-      - run: zip -r "PeaOps-${GITHUB_REF_NAME}.zip" . -x '.git/*' '*.env' '*__pycache__*' '*.pyc' 'node_modules/*'
-      - run: sha256sum "PeaOps-${GITHUB_REF_NAME}.zip" > "PeaOps-${GITHUB_REF_NAME}.zip.sha256"
+        with:
+          fetch-depth: 0
+      - name: Build release archive (no secrets, certs, backups or logs)
+        env:
+          ZIP_NAME: PeaOps-${{ github.ref_name }}.zip
+        run: |
+          zip -r "$ZIP_NAME" . \
+            -x '.git/*' \
+               '*.env' 'deployment/server/.env' 'deployment/server/.env.production' \
+               'deployment/server/certs/*' 'deployment/server/backups/*' \
+               '*.log' '*__pycache__*' '*.pyc' 'node_modules/*' 'frontend/test-results/*'
+      - name: Generate SPDX SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: PeaOps-${{ github.ref_name }}.spdx.json
+      - name: Checksum release artifacts
+        run: |
+          sha256sum "PeaOps-${GITHUB_REF_NAME}.zip" "PeaOps-${GITHUB_REF_NAME}.spdx.json" \
+            > "PeaOps-${GITHUB_REF_NAME}.zip.sha256"
       - uses: softprops/action-gh-release@v2
-        with: {files: 'PeaOps-${{ github.ref_name }}.zip*'}
+        with:
+          files: |
+            PeaOps-${{ github.ref_name }}.zip
+            PeaOps-${{ github.ref_name }}.zip.sha256
+            PeaOps-${{ github.ref_name }}.spdx.json

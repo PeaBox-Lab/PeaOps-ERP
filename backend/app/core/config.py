@@ -7,6 +7,10 @@ class Settings(BaseSettings):
     secret_key: str = "change-me"
     default_currency: str = "INR"
     access_token_minutes: int = 15
+    refresh_token_days: int = 7
+    token_issuer: str = "peaops"
+    token_audience: str = "peaops-api"
+    sso_state_seconds: int = 300
     allowed_origins: str = "http://localhost:5173"
     trust_proxy_headers: bool = False
     auto_create_schema: bool = True

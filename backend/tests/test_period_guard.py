@@ -14,22 +14,29 @@ from app.security.rules import hash_password
 client = TestClient(app)
 
 def _seed_test_company():
+    """Seed the fixed ACME fixture once, even when other tests already created companies."""
     with SessionLocal() as session:
-        if session.query(Company).first():
-            return
-        company = Company(code="ACME", name="Acme Pvt Ltd", base_currency="INR")
-        session.add(company); session.flush()
-        role = Role(company_id=company.id, code="company_admin", name="Company Administrator", system_role=True)
-        session.add(role); session.flush()
-        session.add(RolePermission(role_id=role.id, permission="admin:*"))
-        user = User(company_id=company.id, username="admin", display_name="Admin", password_hash=hash_password("Admin@123456"))
-        session.add(user); session.flush(); session.add(UserRole(user_id=user.id, role_id=role.id))
-        session.add(Party(company_id=company.id, party_type="customer", code="CUST-001", name="Blue Sky Retail", credit_limit=100000))
-        session.add(Item(company_id=company.id, sku="SKU-PSU", name="Bench PSU", unit="EA"))
-        session.add(NumberSequence(company_id=company.id, document_type="ar_invoice", prefix="INV", next_number=1, padding=5))
-        session.add(FiscalPeriod(company_id=company.id, code="FY26-Nov", name="November 2026",
-                                 start_date=date(2026, 11, 1), end_date=date(2026, 11, 30),
-                                 status="open"))
+        company = session.query(Company).filter(Company.code == "ACME").first()
+        if not company:
+            company = Company(code="ACME", name="Acme Pvt Ltd", base_currency="INR")
+            session.add(company); session.flush()
+            role = Role(company_id=company.id, code="company_admin", name="Company Administrator", system_role=True)
+            session.add(role); session.flush()
+            session.add(RolePermission(role_id=role.id, permission="admin:*"))
+            user = User(company_id=company.id, username="admin", display_name="Admin",
+                        password_hash=hash_password("Admin@123456"))
+            session.add(user); session.flush(); session.add(UserRole(user_id=user.id, role_id=role.id))
+            session.add(Party(company_id=company.id, party_type="customer", code="CUST-001",
+                              name="Blue Sky Retail", credit_limit=100000))
+            session.add(Item(company_id=company.id, sku="SKU-PSU", name="Bench PSU", unit="EA"))
+            session.add(NumberSequence(company_id=company.id, document_type="ar_invoice",
+                                       prefix="INV", next_number=1, padding=5))
+        for code, name, account_type in (("CASH", "Cash", "asset"), ("EQUITY", "Equity", "equity")):
+            exists = session.query(Account).filter(Account.company_id == company.id,
+                                                   Account.code == code).first()
+            if not exists:
+                session.add(Account(company_id=company.id, code=code, name=name,
+                                    account_type=account_type))
         session.commit()
 
 def _seed_period():
@@ -51,10 +58,14 @@ def test_closed_period_blocks_journal_post():
     assert r.status_code == 200
     h = {"Authorization": f"Bearer {r.json()['access_token']}"}
 
-    # Create a simple journal
+    # Create a simple journal using accounts owned by this company.
+    with SessionLocal() as session:
+        accounts = session.query(Account).filter(Account.company_id == 1).order_by(Account.id).all()
+        debit_account, credit_account = accounts[0].id, accounts[1].id
     r = client.post("/api/v1/journal-entries", json={
         "company_id": 1, "reference": "JV-TEST-PERIOD", "description": "Period lock test",
-        "lines": [{"account_id": 1, "debit": 1000, "credit": 0}, {"account_id": 2, "credit": 1000}],
+        "lines": [{"account_id": debit_account, "debit": 1000, "credit": 0},
+                  {"account_id": credit_account, "credit": 1000}],
     }, headers=h)
     assert r.status_code == 200, r.text
     entry_id = r.json()["id"]

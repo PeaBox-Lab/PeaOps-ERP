@@ -3,7 +3,7 @@
 
 ## Upgrade
 
-Review release notes and migrations; test on a restored copy; announce maintenance; stop writes; take verified backup; deploy immutable release; run Alembic migration; validate readiness and critical business controls; reopen traffic; monitor.
+Review release notes and migrations; test on a restored copy; announce maintenance; stop writes. From `deployment/server`, run `./scripts/upgrade.sh` (or `./scripts/upgrade.sh <tag>` from a clean tree): it runs preflight, takes and verifies a pre-upgrade backup, builds, updates the stack (Alembic migration runs via the `migrate` service) and waits up to 90s for readiness. Then validate critical business controls, reopen traffic and monitor. To pin a release tag the script requires a clean working tree so no local changes are silently overwritten.
 
 ## Rollback
 

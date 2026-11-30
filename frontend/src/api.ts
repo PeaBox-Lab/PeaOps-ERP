@@ -1,4 +1,6 @@
 const API = import.meta.env.VITE_API_URL ?? '/api/v1';
+export const API_ROOT = API;
+export const SESSION_EVENT = 'peaops:session';
 
 export type Session = { token: string; refresh: string; companyId: number; username: string; permissions: string[]; expiresAt: number; mustChangePassword: boolean };
 const KEY = 'peaops.session.v1';
@@ -8,12 +10,19 @@ export const loadSession = (): Session | null => {
     const raw = localStorage.getItem(KEY);
     if (!raw) return null;
     const s = JSON.parse(raw) as Session;
-    if (!s.token || !s.refresh || !s.companyId || typeof s.expiresAt !== 'number') { clearSession(); return null; }
+    if (!s.token || !s.refresh || !s.companyId || typeof s.expiresAt !== 'number' || !Array.isArray(s.permissions)) { clearSession(); return null; }
+    if (Date.now() >= s.expiresAt) return s; // allow silent refresh via tryRefresh
     return s;
   } catch { clearSession(); return null; }
 };
-export const saveSession = (s: Session) => localStorage.setItem(KEY, JSON.stringify(s));
-export const clearSession = () => localStorage.removeItem(KEY);
+export const saveSession = (s: Session) => {
+  try { localStorage.setItem(KEY, JSON.stringify(s)); window.dispatchEvent(new Event(SESSION_EVENT)); }
+  catch { /* storage may be disabled; in-memory session still works */ }
+};
+export const clearSession = () => {
+  try { localStorage.removeItem(KEY); } catch { /* ignore */ }
+  window.dispatchEvent(new Event(SESSION_EVENT));
+};
 
 const SKEW_MS = 30_000;
 let refreshInFlight: Promise<Session | null> | null = null;
@@ -45,33 +54,85 @@ async function ensureFresh(s: Session | null): Promise<Session | null> {
   return tryRefresh(s);
 }
 
-const expireToLogin = () => { clearSession(); window.location.hash = ''; window.location.reload(); };
+const expireToLogin = () => {
+  clearSession();
+  window.location.hash = '';
+};
 
-async function request<T>(base: string, path: string, init: RequestInit = {}, auth = true): Promise<T> {
-  let s = loadSession();
-  if (auth) { s = await ensureFresh(s); if (!s) { expireToLogin(); throw new Error('Session expired — sign in again'); } }
-  const doFetch = async () => fetch(`${base}${path}`, {
+async function authenticatedFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  let s = await ensureFresh(loadSession());
+  if (!s) { expireToLogin(); throw new Error('Session expired — sign in again'); }
+  const doFetch = () => fetch(`${API}${path}`, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...(auth && s ? { Authorization: `Bearer ${s!.token}` } : {}), ...(init.headers || {}) },
+    headers: { 'Content-Type': 'application/json', ...(s ? { Authorization: `Bearer ${s.token}` } : {}), ...(init.headers || {}) },
   });
   let res = await doFetch();
-  if (auth && res.status === 401) {
-    s = s ? await tryRefresh(s) : null;
+  if (res.status === 401 && s) {
+    s = await tryRefresh(s);
     if (!s) { expireToLogin(); throw new Error('Session expired — sign in again'); }
     res = await doFetch();
   }
   if (!res.ok) {
     let detail = `${res.status} ${res.statusText}`;
-    try { const b = await res.json() as { detail?: string }; if (b?.detail) detail = String(b.detail); } catch {}
-    if (res.status === 401) { expireToLogin(); }
+    try { const b = await res.json() as { detail?: string }; if (b?.detail) detail = String(b.detail); } catch { /* non-JSON error */ }
+    if (res.status === 401) expireToLogin();
     throw new Error(detail);
   }
+  return res;
+}
+
+async function request<T>(path: string, init: RequestInit = {}, auth = true): Promise<T> {
+  if (!auth) {
+    const res = await fetch(`${API}${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...(init.headers || {}) } });
+    if (!res.ok) {
+      let detail = `${res.status} ${res.statusText}`;
+      try { const b = await res.json() as { detail?: string }; if (b?.detail) detail = String(b.detail); } catch { /* ignore */ }
+      throw new Error(detail);
+    }
+    if (res.status === 204) return undefined as T;
+    const ct = res.headers.get('content-type') ?? '';
+    return (ct.includes('application/json') ? await res.json() : await res.text()) as T;
+  }
+  const res = await authenticatedFetch(path, init);
   if (res.status === 204) return undefined as T;
   const ct = res.headers.get('content-type') ?? '';
-  if (!ct.includes('application/json')) return (await res.text()) as unknown as T;
-  return (await res.json()) as T;
+  return (ct.includes('application/json') ? await res.json() : await res.text()) as T;
 }
-export const api = <T>(path: string, init: RequestInit = {}, auth = true) => request<T>(API, path, init, auth);
+
+export const api = <T>(path: string, init: RequestInit = {}, auth = true) => request<T>(path, init, auth);
+
+/** Authenticated binary fetch — used for PDF/XLSX downloads and previews. */
+export async function apiBlob(path: string): Promise<Blob> {
+  const res = await authenticatedFetch(path);
+  return res.blob();
+}
+
+/** Download a protected endpoint to disk (Bearer token is sent). */
+export async function apiDownload(path: string, filename: string): Promise<void> {
+  const blob = await apiBlob(path);
+  const href = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = href; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 2000);
+}
+
+/** Open a protected PDF in a new tab through a short-lived blob URL. */
+export async function apiPreview(path: string): Promise<void> {
+  const blob = await apiBlob(path);
+  const href = URL.createObjectURL(blob);
+  window.open(href, '_blank', 'noopener');
+  setTimeout(() => URL.revokeObjectURL(href), 60_000);
+}
+
+export async function logout(): Promise<void> {
+  const s = loadSession();
+  if (s?.refresh) {
+    try { await api('/auth/logout', { method: 'POST', body: JSON.stringify({ refresh_token: s.refresh }) }); }
+    catch { /* revocation is best-effort; always clear local session */ }
+  }
+  clearSession();
+  window.location.hash = '';
+}
 
 export type Row = Record<string, unknown>;
 export const money = (v: unknown) => Number(v ?? 0).toLocaleString('en-IN', { style: 'currency', currency: 'INR' });

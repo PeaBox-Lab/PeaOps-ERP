@@ -24,6 +24,9 @@ class Company(Base):
     code: Mapped[str] = mapped_column(String(20), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(160))
     base_currency: Mapped[str] = mapped_column(String(3), default="INR")
+    gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)
+    state_code: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    address: Mapped[str] = mapped_column(Text, default="")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
@@ -1057,4 +1060,193 @@ class TreasuryAccount(Base):
     account_type: Mapped[str] = mapped_column(String(30), default="bank")
     bank_account_id: Mapped[int | None] = mapped_column(ForeignKey("bank_accounts.id"), nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+# ---- HR, payroll and project timesheets ----
+class Department(Base):
+    __tablename__ = "hr_departments"
+    __table_args__ = (UniqueConstraint("company_id", "code", name="uq_hr_department_company_code"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    code: Mapped[str] = mapped_column(String(30), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    parent_department_id: Mapped[int | None] = mapped_column(ForeignKey("hr_departments.id"), nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Designation(Base):
+    __tablename__ = "hr_designations"
+    __table_args__ = (UniqueConstraint("company_id", "code", name="uq_hr_designation_company_code"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    code: Mapped[str] = mapped_column(String(30), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    level: Mapped[str] = mapped_column(String(30), default="individual_contributor")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Employee(Base):
+    __tablename__ = "hr_employees"
+    __table_args__ = (UniqueConstraint("company_id", "employee_code", name="uq_hr_employee_company_code"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    employee_code: Mapped[str] = mapped_column(String(30), index=True)
+    first_name: Mapped[str] = mapped_column(String(120))
+    last_name: Mapped[str] = mapped_column(String(120), default="")
+    email: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    department_id: Mapped[int | None] = mapped_column(ForeignKey("hr_departments.id"), nullable=True)
+    designation_id: Mapped[int | None] = mapped_column(ForeignKey("hr_designations.id"), nullable=True)
+    joining_date: Mapped[date] = mapped_column(Date, default=date.today)
+    date_of_birth: Mapped[date | None] = mapped_column(Date, nullable=True)
+    pan: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    uan: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    pf_applicable: Mapped[bool] = mapped_column(Boolean, default=True)
+    esi_applicable: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Attendance(Base):
+    __tablename__ = "hr_attendance"
+    __table_args__ = (UniqueConstraint("company_id", "employee_id", "work_date", name="uq_hr_attendance_company_employee_date"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("hr_employees.id"), index=True)
+    work_date: Mapped[date] = mapped_column(Date, index=True)
+    status: Mapped[str] = mapped_column(String(20), default="present")
+    hours: Mapped[Decimal] = mapped_column(Numeric(6, 2), default=Decimal("8"))
+    check_in: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    check_out: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class LeaveBalance(Base):
+    __tablename__ = "hr_leave_balances"
+    __table_args__ = (UniqueConstraint("company_id", "employee_id", "leave_type", "year", name="uq_hr_leave_balance_company_employee_type_year"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("hr_employees.id"), index=True)
+    leave_type: Mapped[str] = mapped_column(String(30), index=True)
+    year: Mapped[int] = mapped_column(index=True)
+    opening_balance: Mapped[Decimal] = mapped_column(Numeric(6, 2), default=MONEY_ZERO)
+    used: Mapped[Decimal] = mapped_column(Numeric(6, 2), default=MONEY_ZERO)
+    balance: Mapped[Decimal] = mapped_column(Numeric(6, 2), default=MONEY_ZERO)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class LeaveRequest(Base):
+    __tablename__ = "hr_leave_requests"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("hr_employees.id"), index=True)
+    leave_type: Mapped[str] = mapped_column(String(30), index=True)
+    from_date: Mapped[date] = mapped_column(Date)
+    to_date: Mapped[date] = mapped_column(Date)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    applied_on: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    approved_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+
+class SalaryStructure(Base):
+    __tablename__ = "hr_salary_structures"
+    __table_args__ = (UniqueConstraint("company_id", "employee_id", name="uq_hr_salary_structure_company_employee"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("hr_employees.id"), index=True)
+    effective_from: Mapped[date] = mapped_column(Date, default=date.today)
+    basic: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    hra: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    conveyance: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    special_allowance: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    other_allowances: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    pf_applicable: Mapped[bool] = mapped_column(Boolean, default=True)
+    esi_applicable: Mapped[bool] = mapped_column(Boolean, default=False)
+    professional_tax: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    income_tax: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class PayrollRun(Base):
+    __tablename__ = "hr_payroll_runs"
+    __table_args__ = (UniqueConstraint("company_id", "period_start", "period_end", name="uq_hr_payroll_run_company_period"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    period_start: Mapped[date] = mapped_column(Date)
+    period_end: Mapped[date] = mapped_column(Date)
+    period_label: Mapped[str] = mapped_column(String(20), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
+    generated_by: Mapped[str] = mapped_column(String(120), default="system")
+    generated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    employee_count: Mapped[int] = mapped_column(default=0)
+    total_gross: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    total_deductions: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    total_net: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+
+
+class Payslip(Base):
+    __tablename__ = "hr_payslips"
+    __table_args__ = (UniqueConstraint("payroll_run_id", "employee_id", name="uq_hr_payslip_run_employee"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    payroll_run_id: Mapped[int] = mapped_column(ForeignKey("hr_payroll_runs.id"), index=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("hr_employees.id"), index=True)
+    period_label: Mapped[str] = mapped_column(String(20), index=True)
+    basic: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    hra: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    conveyance: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    special_allowance: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    other_allowances: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    gross: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    pf_employee: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    pf_employer: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    esi_employee: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    esi_employer: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    professional_tax: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    income_tax: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    total_deductions: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    net_pay: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    components_json: Mapped[str] = mapped_column(Text, default="{}")
+    status: Mapped[str] = mapped_column(String(20), default="generated")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class ExpenseClaim(Base):
+    __tablename__ = "hr_expense_claims"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("hr_employees.id"), index=True)
+    claim_date: Mapped[date] = mapped_column(Date, default=date.today)
+    category: Mapped[str] = mapped_column(String(60), default="general")
+    amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    description: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    approved_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class ProjectTimeEntry(Base):
+    __tablename__ = "project_time_entries"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    employee_id: Mapped[int | None] = mapped_column(ForeignKey("hr_employees.id"), nullable=True)
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("project_tasks.id"), nullable=True)
+    work_date: Mapped[date] = mapped_column(Date, index=True)
+    hours: Mapped[Decimal] = mapped_column(Numeric(6, 2))
+    description: Mapped[str] = mapped_column(Text, default="")
+    billable: Mapped[bool] = mapped_column(Boolean, default=True)
+    hourly_rate: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    hourly_cost: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    cost: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

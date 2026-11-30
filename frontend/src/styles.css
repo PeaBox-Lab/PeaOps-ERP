@@ -18,3 +18,27 @@
 .emptyState{text-align:center;padding:36px 22px;display:grid;gap:8px;justify-items:center}.emptyState h3{margin:0}.emptyState h3 + .muted{max-width:520px}
 
 .companySwitcher{display:grid;gap:6px;padding:12px;border:1px solid #294136;border-radius:10px;background:#1c2c23;margin-bottom:12px}.companySwitcher select{background:#1c2c23;border:1px solid #2b4434;border-radius:8px;color:#dcebe1;padding:10px 12px;font-size:13px;width:100%}.companySwitcher .eyebrow{color:#84d0a2!important;margin:0 0 6px}
+
+/* Accessibility: every interactive element has a visible keyboard focus ring. */
+:where(a,button,input,select,textarea,summary):focus-visible{outline:3px solid #84d0a2;outline-offset:2px}
+
+/* Navigation groups: all pages are reachable from the sidebar, not only the first four. */
+.navGroup{border-top:1px solid #1c2c23;padding:8px 0}.navGroup summary{cursor:pointer;list-style:none;font-size:9px;letter-spacing:1.4px;color:#5d7a6b;margin:0 10px 5px;font-weight:700;display:flex;justify-content:space-between;align-items:center}.navGroup summary::-webkit-details-marker{display:none}.navGroup summary::after{content:'▾';font-size:9px}.navGroup:not([open]) summary::after{content:'▸'}.navGroup a{font-size:12px!important;padding:5px 10px!important}.clickable{cursor:pointer}.clickable:hover{background:#f6f9f7}.pager{display:inline-flex;gap:6px;align-items:center;color:#6d787d;font-size:12px}
+
+/* Mobile navigation: sidebar becomes an off-canvas drawer. */
+.mobileNavToggle{display:none;background:#197357;color:#fff;border:0;border-radius:8px;padding:9px 14px;font-size:13px;font-weight:700;margin:0 0 12px}
+.navScrim{display:none}
+@media(max-width:860px){
+  .appShell{display:block}
+  .mobileNavToggle{display:inline-flex;align-items:center;gap:6px}
+  .navScrim{display:block;position:fixed;inset:0;background:#0008;border:0;z-index:20}
+  .sidebar{position:fixed;left:0;top:0;bottom:0;width:min(86vw,320px);z-index:21;transform:translateX(-105%);transition:transform .18s ease;height:100dvh}
+  .sidebar.open{transform:translateX(0)}
+  .content{padding:18px 16px;max-width:100%}
+  .heroGrid{grid-template-columns:repeat(2,1fr)}
+  .formGrid{grid-template-columns:1fr;max-width:100%}
+  .tableTools input{width:100%;max-width:320px}
+  .tabsFooter{overflow-x:auto;flex-wrap:nowrap}
+  .lineTableHead,.lineRow{overflow-x:auto}
+}
+@media(max-width:520px){.heroGrid{grid-template-columns:1fr}.chartGrid{grid-template-columns:1fr}.loginWrap{min-height:auto}.loginArt{display:none}}

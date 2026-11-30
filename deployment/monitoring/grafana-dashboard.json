@@ -1,0 +1,26 @@
+{
+  "title": "PeaOps Operations",
+  "uid": "peaops-ops",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "panels": [
+    {
+      "type": "stat",
+      "title": "API request rate",
+      "gridPos": {"h": 6, "w": 8, "x": 0, "y": 0},
+      "targets": [{"expr": "rate(peaops_requests_total[5m])", "refId": "A"}]
+    },
+    {
+      "type": "stat",
+      "title": "5xx rate",
+      "gridPos": {"h": 6, "w": 8, "x": 8, "y": 0},
+      "targets": [{"expr": "rate(peaops_errors_total[5m])", "refId": "A"}]
+    },
+    {
+      "type": "stat",
+      "title": "Postgres up",
+      "gridPos": {"h": 6, "w": 8, "x": 16, "y": 0},
+      "targets": [{"expr": "pg_up", "refId": "A"}]
+    }
+  ]
+}

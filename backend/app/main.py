@@ -5,6 +5,7 @@ from fastapi.responses import PlainTextResponse
 from app.core.db import Base, engine
 from app.core.config import settings
 from app.api.routes import router
+from app.api.hr_routes import router as hr_router
 from app.core.middleware import security_headers
 from app.core.rate_limit import rate_limit
 from app.security.middleware import authorization_policy
@@ -32,6 +33,7 @@ app.middleware("http")(security_headers)
 app.middleware("http")(rate_limit)
 app.middleware("http")(authorization_policy)
 app.include_router(router)
+app.include_router(hr_router)
 _metrics = {"requests": 0, "errors": 0}
 
 @app.middleware("http")

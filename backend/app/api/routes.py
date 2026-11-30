@@ -5,16 +5,19 @@ from decimal import Decimal
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Body
 from fastapi.responses import StreamingResponse, RedirectResponse
-from sqlalchemy import select, func, String
+from sqlalchemy import select, func, or_, String
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from app.core.db import get_db
 from app.core.config import settings
 from app.security.rules import hash_password, verify_password, create_access_token, normalize_permissions, create_refresh_token, hash_refresh_token, decode_access_token, validate_password
-from app.security.service import permissions_for_user, require_permission
+from app.security.service import permissions_for_user, require_permission, is_wildcard, principal_from_token
 from app.security.sod import validate_role_permissions, require_distinct_actor, require_version, require_approved_record
 from app.security.mfa import generate_secret, verify_totp
-from app.services.pdf_maker import build_document
+from app.services.pdf_maker import build_document, pdf_text
 from app.services.email_sender import send_email
+from xml.sax.saxutils import escape as xml_escape
+from .tenant import require_company_access, entity_for_company, validate_account_ids
 from app.domain.period_guard import find_blocked_period, PeriodClosed
 from app.domain.models import (
     Company, Account, JournalEntry, JournalLine, AuditEvent, Party, FiscalPeriod,
@@ -94,6 +97,7 @@ def list_accounts(company_id: int, db: Session = Depends(get_db)):
     return [{"id": x.id, "code": x.code, "name": x.name, "account_type": x.account_type} for x in db.scalars(q).all()]
 @router.post("/journal-entries")
 def create_journal(data: JournalCreate, db: Session = Depends(get_db)):
+    validate_account_ids(db, data.company_id, [line.account_id for line in data.lines])
     obj = JournalEntry(company_id=data.company_id, reference=data.reference, description=data.description)
     for line in data.lines:
         if line.debit < 0 or line.credit < 0 or (line.debit and line.credit):
@@ -104,9 +108,10 @@ def create_journal(data: JournalCreate, db: Session = Depends(get_db)):
     db.add(obj); db.commit(); db.refresh(obj)
     return {"id": obj.id, "reference": obj.reference, "status": obj.status}
 @router.post("/journal-entries/{entry_id}/post")
-def post_journal(entry_id: int, approval_id: int = Query(..., ge=1), db: Session = Depends(get_db)):
-    obj = db.get(JournalEntry, entry_id)
-    if not obj: raise HTTPException(404, "Journal entry not found")
+def post_journal(entry_id: int, approval_id: int = Query(..., ge=1), db: Session = Depends(get_db),
+                 principal=Depends(require_permission("finance:journal_post"))):
+    obj = entity_for_company(db, JournalEntry, entry_id, principal, "Journal entry")
+    validate_account_ids(db, obj.company_id, [line.account_id for line in obj.lines])
     require_open_period(db, obj.company_id, obj.posting_date)
     require_approved_action(db, approval_id, obj.company_id, "journal_entry", obj.id, "journal_post")
     try: obj.post()
@@ -227,9 +232,10 @@ def create_invoice(data: InvoiceCreate, db: Session = Depends(get_db)):
     db.commit(); db.refresh(obj)
     return invoice_view(obj)
 @router.post("/invoices/{invoice_id}/post")
-def post_invoice(invoice_id: int, db: Session = Depends(get_db)):
+def post_invoice(invoice_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
     obj = db.scalar(select(Invoice).options(selectinload(Invoice.lines)).where(Invoice.id == invoice_id))
     if not obj: raise HTTPException(404, "Invoice not found")
+    require_company_access(principal, obj.company_id)
     require_open_period(db, obj.company_id, obj.invoice_date)
     try: obj.post()
     except ValueError as exc: raise HTTPException(409, str(exc))
@@ -325,9 +331,10 @@ def create_sales_quote(data: SalesQuoteCreate, db: Session = Depends(get_db)):
     db.add(obj); db.flush(); audit(db, "create", "sales_quote", obj.id, obj.number)
     db.commit(); db.refresh(obj); return sales_view(obj)
 @router.post("/sales-quotes/{quote_id}/send")
-def send_sales_quote(quote_id: int, db: Session = Depends(get_db)):
+def send_sales_quote(quote_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("sales:write"))):
     obj = db.scalar(select(SalesQuote).options(selectinload(SalesQuote.lines)).where(SalesQuote.id == quote_id))
     if not obj: raise HTTPException(404, "Sales quotation not found")
+    require_company_access(principal, obj.company_id)
     try: obj.send()
     except ValueError as exc: raise HTTPException(409, str(exc))
     audit(db, "send", "sales_quote", obj.id, obj.number); db.commit(); return sales_view(obj)
@@ -352,10 +359,11 @@ def create_sales_order(data: SalesOrderCreate, db: Session = Depends(get_db)):
     db.add(obj); db.flush(); audit(db, "create", "sales_order", obj.id, obj.number)
     db.commit(); db.refresh(obj); return sales_view(obj)
 @router.post("/sales-quotes/{quote_id}/convert")
-def convert_quote(quote_id: int, data: QuoteConversion, db: Session = Depends(get_db)):
+def convert_quote(quote_id: int, data: QuoteConversion, db: Session = Depends(get_db), principal=Depends(require_permission("sales:write"))):
     from app.domain.sales_rules import validate_delivery_promise
     quote = db.scalar(select(SalesQuote).options(selectinload(SalesQuote.lines)).where(SalesQuote.id == quote_id))
     if not quote: raise HTTPException(404, "Sales quotation not found")
+    require_company_access(principal, quote.company_id)
     if quote.status not in {"sent", "accepted"}: raise HTTPException(409, "Only sent or accepted quotations may be converted")
     try: validate_delivery_promise(data.order_date, data.promised_date)
     except ValueError as exc: raise HTTPException(400, str(exc))
@@ -368,10 +376,11 @@ def convert_quote(quote_id: int, data: QuoteConversion, db: Session = Depends(ge
     audit(db, "convert", "sales_quote", quote.id, f"order={order.number}"); db.commit(); db.refresh(order)
     return sales_view(order)
 @router.post("/sales-orders/{order_id}/confirm")
-def confirm_sales_order(order_id: int, data: OrderConfirmation, db: Session = Depends(get_db)):
+def confirm_sales_order(order_id: int, data: OrderConfirmation, db: Session = Depends(get_db), principal=Depends(require_permission("sales:write"))):
     from app.domain.sales_rules import check_credit_limit
     order = db.scalar(select(SalesOrder).options(selectinload(SalesOrder.lines)).where(SalesOrder.id == order_id))
     if not order: raise HTTPException(404, "Sales order not found")
+    require_company_access(principal, order.company_id)
     if order.status != "draft": raise HTTPException(409, "Only draft sales orders may be confirmed")
     customer = db.get(Party, order.customer_id); order.recalculate()
     receivables = db.scalar(select(func.coalesce(func.sum(Invoice.total_amount - Invoice.paid_amount), 0)).where(
@@ -390,9 +399,10 @@ def confirm_sales_order(order_id: int, data: OrderConfirmation, db: Session = De
     order.status = "confirmed"; audit(db, "confirm", "sales_order", order.id, f"exposure={exposure}")
     db.commit(); return sales_view(order) | {"credit_exposure": str(exposure)}
 @router.post("/sales-orders/{order_id}/invoice")
-def invoice_sales_order(order_id: int, db: Session = Depends(get_db)):
+def invoice_sales_order(order_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("sales:write"))):
     order = db.scalar(select(SalesOrder).options(selectinload(SalesOrder.lines)).where(SalesOrder.id == order_id))
     if not order: raise HTTPException(404, "Sales order not found")
+    require_company_access(principal, order.company_id)
     if order.status != "confirmed": raise HTTPException(409, "Only confirmed sales orders may be invoiced")
     number = next_number(db, order.company_id, "ar_invoice")
     invoice = Invoice(company_id=order.company_id, party_id=order.customer_id, invoice_type="ar", number=number,
@@ -442,9 +452,10 @@ def create_purchase_request(data: PurchaseRequestCreate, db: Session = Depends(g
 
 
 @router.post("/purchase-requests/{request_id}/submit")
-def submit_purchase_request(request_id: int, db: Session = Depends(get_db)):
+def submit_purchase_request(request_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("procurement:write"))):
     obj = db.scalar(select(PurchaseRequest).options(selectinload(PurchaseRequest.lines)).where(PurchaseRequest.id == request_id))
     if not obj: raise HTTPException(404, "Purchase request not found")
+    require_company_access(principal, obj.company_id)
     try: obj.submit()
     except ValueError as exc: raise HTTPException(409, str(exc))
     audit(db, "submit", "purchase_request", obj.id, obj.number); db.commit()
@@ -479,9 +490,10 @@ def create_rfq(data: RFQCreate, db: Session = Depends(get_db)):
 
 
 @router.post("/rfqs/{rfq_id}/issue")
-def issue_rfq(rfq_id: int, db: Session = Depends(get_db)):
+def issue_rfq(rfq_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("procurement:write"))):
     obj = db.scalar(select(RequestForQuote).options(selectinload(RequestForQuote.lines)).where(RequestForQuote.id == rfq_id))
     if not obj: raise HTTPException(404, "RFQ not found")
+    require_company_access(principal, obj.company_id)
     try: obj.issue()
     except ValueError as exc: raise HTTPException(409, str(exc))
     audit(db, "issue", "rfq", obj.id, obj.number); db.commit()
@@ -519,11 +531,10 @@ def create_supplier_quote(data: SupplierQuoteCreate, db: Session = Depends(get_d
 
 
 @router.get("/rfqs/{rfq_id}/comparison")
-def compare_supplier_quotes(rfq_id: int, db: Session = Depends(get_db)):
+def compare_supplier_quotes(rfq_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
     from app.domain.procurement_rules import choose_best_quote
-    rfq = db.get(RequestForQuote, rfq_id)
-    if not rfq: raise HTTPException(404, "RFQ not found")
-    quotes = db.scalars(select(SupplierQuote).where(SupplierQuote.rfq_id == rfq_id, SupplierQuote.status == "received")).all()
+    rfq = entity_for_company(db, RequestForQuote, rfq_id, principal, "RFQ")
+    quotes = db.scalars(select(SupplierQuote).where(SupplierQuote.company_id == rfq.company_id, SupplierQuote.rfq_id == rfq_id, SupplierQuote.status == "received")).all()
     try: best_id, _, _ = choose_best_quote([(x.id, x.total_amount, x.promised_date) for x in quotes])
     except ValueError as exc: raise HTTPException(409, str(exc))
     return {"rfq_id": rfq_id, "recommended_quote_id": best_id, "basis": "lowest total, then earliest promise",
@@ -550,10 +561,11 @@ def create_purchase_order(data: PurchaseOrderCreate, db: Session = Depends(get_d
 
 
 @router.post("/supplier-quotes/{quote_id}/convert")
-def convert_supplier_quote(quote_id: int, data: SupplierQuoteConversion, db: Session = Depends(get_db)):
+def convert_supplier_quote(quote_id: int, data: SupplierQuoteConversion, db: Session = Depends(get_db), principal=Depends(require_permission("procurement:write"))):
     from app.domain.sales_rules import validate_delivery_promise
     quote = db.scalar(select(SupplierQuote).options(selectinload(SupplierQuote.lines)).where(SupplierQuote.id == quote_id))
     if not quote: raise HTTPException(404, "Supplier quotation not found")
+    require_company_access(principal, quote.company_id)
     if quote.status != "received": raise HTTPException(409, "Only received supplier quotations may be converted")
     promised = data.promised_date or quote.promised_date
     try: validate_delivery_promise(data.order_date, promised)
@@ -570,9 +582,10 @@ def convert_supplier_quote(quote_id: int, data: SupplierQuoteConversion, db: Ses
 
 
 @router.post("/purchase-orders/{order_id}/confirm")
-def confirm_purchase_order(order_id: int, db: Session = Depends(get_db)):
+def confirm_purchase_order(order_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("procurement:write"))):
     obj = db.scalar(select(PurchaseOrder).options(selectinload(PurchaseOrder.lines)).where(PurchaseOrder.id == order_id))
     if not obj: raise HTTPException(404, "Purchase order not found")
+    require_company_access(principal, obj.company_id)
     try: obj.confirm()
     except ValueError as exc: raise HTTPException(409, str(exc))
     audit(db, "confirm", "purchase_order", obj.id, obj.number); db.commit(); return procurement_view(obj)
@@ -587,20 +600,29 @@ def list_purchase_orders(company_id: int, status: str | None = None, db: Session
 
 
 @router.post("/purchase-orders/{order_id}/receipts")
-def create_goods_receipt(order_id: int, data: GoodsReceiptCreate, db: Session = Depends(get_db)):
+def create_goods_receipt(order_id: int, data: GoodsReceiptCreate, db: Session = Depends(get_db),
+                         principal=Depends(require_permission("procurement:write"))):
     from app.domain.procurement_rules import apply_receipt
     order = db.scalar(select(PurchaseOrder).options(selectinload(PurchaseOrder.lines)).where(PurchaseOrder.id == order_id))
     if not order: raise HTTPException(404, "Purchase order not found")
+    require_company_access(principal, order.company_id)
     require_open_period(db, order.company_id, data.receipt_date)
     if order.status not in {"confirmed", "partially_received"}: raise HTTPException(409, "Purchase order is not open for receipt")
-    if data.warehouse_id:
-        warehouse = db.get(Warehouse, data.warehouse_id)
-        if not warehouse or warehouse.company_id != order.company_id: raise HTTPException(404, "Warehouse not found for company")
-    by_id = {x.id: x for x in order.lines}; receipt_lines=[]
+    warehouse_id = data.warehouse_id
+    if warehouse_id:
+        ensure_inventory_entities(db, order.company_id, order.lines[0].item_id, warehouse_id)
+    else:
+        warehouse = db.scalar(select(Warehouse).where(Warehouse.company_id == order.company_id, Warehouse.code == "MAIN"))
+        warehouse = warehouse or db.scalar(select(Warehouse).where(Warehouse.company_id == order.company_id).order_by(Warehouse.id))
+        if not warehouse: raise HTTPException(404, "Warehouse not found for company")
+        warehouse_id = warehouse.id
+    by_id = {x.id: x for x in order.lines}
+    receipt_lines = []
     try:
         for incoming in data.lines:
             line = by_id.get(incoming.purchase_order_line_id)
             if not line: raise HTTPException(404, "Purchase order line not found")
+            ensure_inventory_entities(db, order.company_id, line.item_id, warehouse_id)
             line.received_quantity, _, _ = apply_receipt(line.quantity, line.received_quantity, incoming.quantity)
             receipt_lines.append(GoodsReceiptLine(purchase_order_line_id=line.id, item_id=line.item_id, quantity=incoming.quantity))
     except ValueError as exc: raise HTTPException(409, str(exc))
@@ -608,9 +630,20 @@ def create_goods_receipt(order_id: int, data: GoodsReceiptCreate, db: Session = 
     order.status = "received" if all_received else "partially_received"
     number = data.number or next_number(db, order.company_id, "goods_receipt")
     receipt = GoodsReceipt(company_id=order.company_id, purchase_order_id=order.id, number=number,
-                           receipt_date=data.receipt_date, warehouse_id=data.warehouse_id, notes=data.notes,
+                           receipt_date=data.receipt_date, warehouse_id=warehouse_id, notes=data.notes,
                            lines=receipt_lines)
     db.add(receipt); db.flush(); audit(db, "receive", "purchase_order", order.id, f"receipt={receipt.number}")
+    try:
+        for receipt_line in receipt.lines:
+            po_line = by_id[receipt_line.purchase_order_line_id]
+            record_inventory_movement(db, company_id=order.company_id, item_id=receipt_line.item_id,
+                                      warehouse_id=warehouse_id, movement_type="receipt",
+                                      movement_date=data.receipt_date, quantity=receipt_line.quantity,
+                                      unit_cost=po_line.unit_price, reference_type="goods_receipt",
+                                      reference_id=str(receipt.id), notes=data.notes)
+    except HTTPException:
+        db.rollback()
+        raise
     db.commit(); db.refresh(receipt)
     return {"id": receipt.id, "number": receipt.number, "purchase_order_id": order.id,
             "order_status": order.status, "receipt_date": receipt.receipt_date}
@@ -651,34 +684,57 @@ def create_inventory_policy(data: InventoryPolicyCreate, db: Session = Depends(g
             "reorder_quantity": str(obj.reorder_quantity), "allow_negative": obj.allow_negative}
 
 
-@router.post("/inventory/movements")
-def create_inventory_movement(data: InventoryMovementCreate, db: Session = Depends(get_db)):
+def record_inventory_movement(db: Session, *, company_id: int, item_id: int, warehouse_id: int,
+                              movement_type: str, movement_date, quantity: Decimal, unit_cost: Decimal | None = None,
+                              reference_type: str = "manual", reference_id: str = "", lot_number: str | None = None,
+                              serial_number: str | None = None, notes: str = "", approval_id: int | None = None):
+    """Single source of truth for stock movements and balance updates (used by manual and GRN postings)."""
     from app.domain.inventory_rules import apply_movement, signed_quantity, weighted_average, issue_value, validate_tracking
-    ensure_inventory_entities(db, data.company_id, data.item_id, data.warehouse_id)
-    require_open_period(db, data.company_id, data.movement_date)
-    policy = get_inventory_policy(db, data.company_id, data.item_id, data.warehouse_id)
-    tracking = policy.tracking_mode if policy else "none"; allow_negative = policy.allow_negative if policy else False
-    balance = get_inventory_balance(db, data.company_id, data.item_id, data.warehouse_id)
-    if data.movement_type in {"adjustment_in", "adjustment_out"}:
-        require_approved_action(db, data.approval_id, data.company_id, "inventory_balance", balance.id, "inventory_adjustment")
+    ensure_inventory_entities(db, company_id, item_id, warehouse_id)
+    require_open_period(db, company_id, movement_date)
+    policy = get_inventory_policy(db, company_id, item_id, warehouse_id)
+    tracking = policy.tracking_mode if policy else "none"
+    allow_negative = policy.allow_negative if policy else False
+    balance = get_inventory_balance(db, company_id, item_id, warehouse_id)
+    if movement_type in {"adjustment_in", "adjustment_out"}:
+        require_approved_action(db, approval_id, company_id, "inventory_balance", balance.id, "inventory_adjustment")
     try:
-        validate_tracking(tracking, data.quantity, data.lot_number, data.serial_number)
-        new_on_hand = apply_movement(balance.on_hand_quantity, data.movement_type, data.quantity, allow_negative)
-        if data.movement_type in {"opening", "receipt", "adjustment_in"}:
-            cost = data.unit_cost if data.unit_cost is not None else balance.average_cost
-            _, new_average, new_value = weighted_average(balance.on_hand_quantity, balance.average_cost, data.quantity, cost)
-            movement_value = Decimal(data.quantity) * Decimal(cost); balance.average_cost = new_average; balance.inventory_value = new_value
+        validate_tracking(tracking, quantity, lot_number, serial_number)
+        new_on_hand = apply_movement(balance.on_hand_quantity, movement_type, quantity, allow_negative)
+        if movement_type in {"opening", "receipt", "adjustment_in"}:
+            cost = unit_cost if unit_cost is not None else balance.average_cost or Decimal("0")
+            _, new_average, new_value = weighted_average(balance.on_hand_quantity, balance.average_cost, quantity, cost)
+            movement_value = Decimal(quantity) * Decimal(cost)
+            balance.average_cost = new_average
+            balance.inventory_value = new_value
         else:
-            movement_value = issue_value(data.quantity, balance.average_cost)
+            movement_value = issue_value(quantity, balance.average_cost)
             balance.inventory_value = max(Decimal(balance.inventory_value) - movement_value, Decimal("0"))
         balance.on_hand_quantity = new_on_hand
-    except ValueError as exc: raise HTTPException(409, str(exc))
-    obj = InventoryMovement(**data.model_dump(), signed_quantity=signed_quantity(data.movement_type, data.quantity),
-                            unit_cost=data.unit_cost if data.unit_cost is not None else balance.average_cost,
-                            movement_value=movement_value)
-    db.add(obj); db.flush(); audit(db, "post", "inventory_movement", obj.id, f"type={obj.movement_type}; qty={obj.quantity}")
-    db.commit(); db.refresh(obj)
-    return {"id": obj.id, "movement_type": obj.movement_type, "quantity": str(obj.quantity),
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+    movement = InventoryMovement(company_id=company_id, item_id=item_id, warehouse_id=warehouse_id,
+                                 movement_type=movement_type, movement_date=movement_date, quantity=quantity,
+                                 signed_quantity=signed_quantity(movement_type, quantity),
+                                 unit_cost=unit_cost if unit_cost is not None else balance.average_cost,
+                                 movement_value=movement_value, reference_type=reference_type,
+                                 reference_id=reference_id, lot_number=lot_number, serial_number=serial_number,
+                                 notes=notes)
+    db.add(movement); db.flush()
+    audit(db, "post", "inventory_movement", movement.id, f"type={movement_type}; qty={quantity}")
+    return movement, balance
+
+
+@router.post("/inventory/movements")
+def create_inventory_movement(data: InventoryMovementCreate, db: Session = Depends(get_db)):
+    movement, balance = record_inventory_movement(
+        db, company_id=data.company_id, item_id=data.item_id, warehouse_id=data.warehouse_id,
+        movement_type=data.movement_type, movement_date=data.movement_date, quantity=data.quantity,
+        unit_cost=data.unit_cost, reference_type=data.reference_type, reference_id=data.reference_id,
+        lot_number=data.lot_number, serial_number=data.serial_number, notes=data.notes,
+        approval_id=data.approval_id)
+    db.commit(); db.refresh(movement)
+    return {"id": movement.id, "movement_type": movement.movement_type, "quantity": str(movement.quantity),
             "on_hand": str(balance.on_hand_quantity), "average_cost": str(balance.average_cost),
             "inventory_value": str(balance.inventory_value)}
 
@@ -744,10 +800,11 @@ def create_stock_transfer(data: StockTransferCreate, db: Session = Depends(get_d
 
 
 @router.post("/stock-transfers/{transfer_id}/post")
-def post_stock_transfer(transfer_id: int, db: Session = Depends(get_db)):
+def post_stock_transfer(transfer_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("inventory:transfer"))):
     from app.domain.inventory_rules import apply_movement, issue_value, validate_tracking
     obj = db.scalar(select(StockTransfer).options(selectinload(StockTransfer.lines)).where(StockTransfer.id == transfer_id))
     if not obj: raise HTTPException(404, "Stock transfer not found")
+    require_company_access(principal, obj.company_id)
     if obj.status != "draft": raise HTTPException(409, "Only draft transfers may be posted")
     require_open_period(db, obj.company_id, obj.transfer_date)
     prepared=[]
@@ -821,11 +878,12 @@ def create_posting_profile(data: PostingProfileCreate, db: Session = Depends(get
 
 
 @router.post("/sales-orders/{order_id}/deliver")
-def deliver_sales_order(order_id: int, data: SalesDeliveryCreate, db: Session = Depends(get_db)):
+def deliver_sales_order(order_id: int, data: SalesDeliveryCreate, db: Session = Depends(get_db), principal=Depends(require_permission("integration:operate"))):
     from app.domain.integration_rules import validate_delivery_quantities
     from app.domain.inventory_rules import apply_movement,issue_value
     order=db.scalar(select(SalesOrder).options(selectinload(SalesOrder.lines)).where(SalesOrder.id==order_id))
     if not order: raise HTTPException(404,"Sales order not found")
+    require_company_access(principal, order.company_id)
     require_open_period(db, order.company_id, data.delivery_date)
     if order.status not in {"confirmed","partially_delivered"}: raise HTTPException(409,"Sales order is not open for delivery")
     warehouse=db.get(Warehouse,data.warehouse_id)
@@ -864,10 +922,11 @@ def deliver_sales_order(order_id: int, data: SalesDeliveryCreate, db: Session = 
 
 
 @router.post("/sales-orders/{order_id}/integrated-invoice")
-def integrated_sales_invoice(order_id: int, data: IntegratedSalesInvoiceCreate, db: Session = Depends(get_db)):
+def integrated_sales_invoice(order_id: int, data: IntegratedSalesInvoiceCreate, db: Session = Depends(get_db), principal=Depends(require_permission("integration:operate"))):
     from app.domain.integration_rules import sales_journal
     order=db.scalar(select(SalesOrder).options(selectinload(SalesOrder.lines)).where(SalesOrder.id==order_id))
     if not order: raise HTTPException(404,"Sales order not found")
+    require_company_access(principal, order.company_id)
     require_open_period(db, order.company_id, data.invoice_date)
     if order.status not in {"delivered","partially_delivered"}: raise HTTPException(409,"Sales order must have posted delivery before invoicing")
     event,replayed=integration_event(db,order.company_id,data.idempotency_key,"sales_invoice","sales_order",order.id)
@@ -887,10 +946,11 @@ def integrated_sales_invoice(order_id: int, data: IntegratedSalesInvoiceCreate, 
 
 
 @router.post("/purchase-orders/{order_id}/integrated-supplier-invoice")
-def integrated_supplier_invoice(order_id: int,data: SupplierInvoiceIntegratedCreate,db: Session=Depends(get_db)):
+def integrated_supplier_invoice(order_id: int,data: SupplierInvoiceIntegratedCreate,db: Session=Depends(get_db), principal=Depends(require_permission("integration:operate"))):
     from app.domain.integration_rules import three_way_match,purchase_journal
     order=db.scalar(select(PurchaseOrder).options(selectinload(PurchaseOrder.lines)).where(PurchaseOrder.id==order_id))
     if not order:raise HTTPException(404,"Purchase order not found")
+    require_company_access(principal, order.company_id)
     if order.status not in {"partially_received","received"}:raise HTTPException(409,"Purchase order requires a posted receipt before supplier invoicing")
     event,replayed=integration_event(db,order.company_id,data.idempotency_key,"supplier_invoice","purchase_order",order.id)
     if replayed:return {"replayed":True,"event_id":event.id,"result_type":event.result_type,"result_id":event.result_id}
@@ -1000,11 +1060,13 @@ def integration_health(company_id:int,db:Session=Depends(get_db)):
 
 
 @router.post("/reports/saved")
-def create_saved_report(data:SavedReportCreate,db:Session=Depends(get_db)):
+def create_saved_report(data:SavedReportCreate,db:Session=Depends(get_db),principal=Depends(require_permission("reports:manage"))):
     from app.domain.reporting_rules import validate_report_parameters
     try:validate_report_parameters(data.report_type,data.parameters)
     except ValueError as exc:raise HTTPException(400,str(exc))
-    obj=SavedReport(company_id=data.company_id,name=data.name,report_type=data.report_type,parameters_json=json.dumps(data.parameters,sort_keys=True),owner=data.owner,shared=data.shared)
+    require_company_access(principal, data.company_id)
+    owner=str(principal["sub"])
+    obj=SavedReport(company_id=data.company_id,name=data.name,report_type=data.report_type,parameters_json=json.dumps(data.parameters,sort_keys=True),owner=owner,shared=data.shared)
     db.add(obj);db.commit();db.refresh(obj);return {"id":obj.id,"name":obj.name,"report_type":obj.report_type,"parameters":json.loads(obj.parameters_json),"owner":obj.owner,"shared":obj.shared}
 
 
@@ -1015,13 +1077,46 @@ def list_saved_reports(company_id:int,owner:str|None=None,db:Session=Depends(get
     return [{"id":x.id,"name":x.name,"report_type":x.report_type,"parameters":json.loads(x.parameters_json),"owner":x.owner,"shared":x.shared} for x in db.scalars(q.order_by(SavedReport.name)).all()]
 
 
+def execute_report(db: Session, company_id: int, report_type: str, parameters: dict):
+    """Run a saved/report-run definition against posted company data and return serialisable results."""
+    if report_type == "trial_balance":
+        result = trial_balance(company_id, db)
+    elif report_type == "income_statement":
+        result = report_income_statement(company_id, db)
+    elif report_type == "balance_sheet":
+        result = report_balance_sheet(company_id, db)
+    elif report_type in {"ar_ageing", "ap_ageing"}:
+        as_of = date.today()
+        if parameters.get("as_of"):
+            try: as_of = date.fromisoformat(str(parameters["as_of"]))
+            except ValueError: raise HTTPException(400, "as_of must be an ISO date")
+        result = ageing(company_id, "ar" if report_type == "ar_ageing" else "ap", as_of, db)
+    elif report_type == "sales_performance":
+        result = sales_performance(company_id, db)
+    elif report_type == "procurement_performance":
+        result = procurement_performance(company_id, db)
+    elif report_type == "inventory_summary":
+        result = inventory_summary(company_id, db)
+    elif report_type == "integration_health":
+        result = integration_health(company_id, db)
+    else:
+        raise HTTPException(400, f"Unsupported report type: {report_type}")
+    rows = result.get("detail") if isinstance(result, dict) else result
+    return result, len(rows or [])
+
+
 @router.post("/reports/run")
-def record_report_run(data:ReportRunCreate,db:Session=Depends(get_db)):
+def record_report_run(data:ReportRunCreate,db:Session=Depends(get_db),principal=Depends(require_permission("reports:run"))):
     from app.domain.reporting_rules import validate_report_parameters
     try:validate_report_parameters(data.report_type,data.parameters)
     except ValueError as exc:raise HTTPException(400,str(exc))
-    obj=ReportRun(company_id=data.company_id,report_type=data.report_type,parameters_json=json.dumps(data.parameters,sort_keys=True),generated_by=data.generated_by)
-    db.add(obj);db.commit();db.refresh(obj);return {"id":obj.id,"report_type":obj.report_type,"status":obj.status,"generated_at":obj.generated_at}
+    require_company_access(principal, data.company_id)
+    result, row_count = execute_report(db, data.company_id, data.report_type, data.parameters)
+    obj=ReportRun(company_id=data.company_id,report_type=data.report_type,parameters_json=json.dumps(data.parameters,sort_keys=True),
+                  generated_by=str(principal["sub"]),row_count=row_count)
+    db.add(obj);db.commit();db.refresh(obj)
+    return {"id":obj.id,"report_type":obj.report_type,"status":obj.status,"generated_at":obj.generated_at,
+            "row_count":obj.row_count,"generated_by":obj.generated_by,"data":result}
 
 
 @router.get("/reports/export/trial-balance.csv")
@@ -1119,10 +1214,11 @@ def create_fixed_asset(company_id: int, code: str, name: str, purchase_date: dat
     return a
 
 @router.post("/fixed-assets/{asset_id}/depreciate")
-def depreciate_asset(asset_id: int, months: int = 1, db: Session = Depends(get_db)):
-    a = db.get(FixedAsset, asset_id)
-    if not a or a.status != "active":
+def depreciate_asset(asset_id: int, months: int = 1, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
+    a = entity_for_company(db, FixedAsset, asset_id, principal, "Asset")
+    if a.status != "active":
         raise HTTPException(404, "Asset not found or inactive")
+    if months < 1: raise HTTPException(400, "months must be at least 1")
     monthly = (a.cost - a.salvage_value) / Decimal(a.useful_life_months)
     a.accumulated_depreciation = (Decimal(a.accumulated_depreciation) + monthly * months).quantize(Decimal("0.01"))
     db.commit(); db.refresh(a)
@@ -1159,45 +1255,77 @@ def login(data:LoginRequest,db:Session=Depends(get_db)):
         db.add(SecurityEvent(company_id=data.company_id,event_type="login",username=data.username,outcome="denied",details="invalid credentials or locked account"));db.commit()
         raise HTTPException(401,"Invalid credentials or account unavailable")
     user.failed_login_count=0;user.locked_until=None;user.last_login_at=now
-    if user.mfa_enabled and data.mfa_code:
-        if not verify_totp(user.mfa_secret, data.mfa_code):
+    if user.mfa_enabled:
+        if not data.mfa_code or not user.mfa_secret or not verify_totp(user.mfa_secret, data.mfa_code):
             db.add(SecurityEvent(company_id=user.company_id,event_type="login",username=user.username,outcome="denied",details="mfa_failed"));db.commit()
-            raise HTTPException(401,"Invalid MFA code")
+            raise HTTPException(401,"MFA code required" if not data.mfa_code else "Invalid MFA code")
     permissions=permissions_for_user(db,user.id)
     token=create_access_token(str(user.id),user.company_id,permissions,settings.secret_key,settings.access_token_minutes*60)
     refresh=create_refresh_token();payload=decode_access_token(token,settings.secret_key)
-    db.add(AuthSession(user_id=user.id,token_id=payload["jti"],refresh_token_hash=hash_refresh_token(refresh),expires_at=now+timedelta(days=7)))
+    db.add(AuthSession(user_id=user.id,token_id=payload["jti"],refresh_token_hash=hash_refresh_token(refresh),expires_at=now+timedelta(days=settings.refresh_token_days)))
     db.add(SecurityEvent(company_id=user.company_id,event_type="login",username=user.username,outcome="success"));db.commit()
     return {"access_token":token,"refresh_token":refresh,"token_type":"bearer","expires_in":settings.access_token_minutes*60,"permissions":permissions,"must_change_password":user.must_change_password}
 
 # ---- MFA (TOTP) support ----
-@router.get("/auth/mfa/setup")
-def setup_mfa(company_id: int, db: Session = Depends(get_db)):
-    secret = generate_secret()
-    user=db.scalar(select(User).where(User.company_id==company_id))
+def _mfa_user(db: Session, principal: dict, company_id: int | None = None) -> User:
+    try:
+        user_id = int(principal["sub"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(401, "Authentication required")
+    user = db.get(User, user_id)
     if not user or not user.active:
-        raise HTTPException(404,"User not found or inactive")
-    user.mfa_secret=secret;user.mfa_enabled=False;db.add(user);db.commit();db.refresh(user)
-    return {"message":"MFA secret generated","secret":secret,"enabled":False}
+        raise HTTPException(404, "User not found or inactive")
+    if company_id is not None and not is_wildcard(principal) and user.company_id != int(company_id):
+        raise HTTPException(403, "Cross-company MFA operation denied")
+    return user
+
+
+@router.get("/auth/mfa/setup")
+def setup_mfa(company_id: int | None = None, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    """Generate a *pending* secret for the authenticated user; MFA stays disabled until verify succeeds."""
+    user = _mfa_user(db, principal, company_id)
+    if user.mfa_enabled:
+        raise HTTPException(409, "MFA is already enabled; reset it before enrolling again")
+    secret = generate_secret()
+    user.mfa_secret = secret
+    db.add(SecurityEvent(company_id=user.company_id, event_type="mfa_setup", username=user.username,
+                         outcome="success", details="pending verification"))
+    db.commit(); db.refresh(user)
+    return {"message": "MFA secret generated", "secret": secret, "enabled": False}
+
 
 @router.post("/auth/mfa/verify")
-def verify_mfa(company_id: int, code: str, db: Session = Depends(get_db)):
-    user=db.scalar(select(User).where(User.company_id==company_id))
-    if not user or not user.active or not user.mfa_enabled:
-        raise HTTPException(400,"MFA not enabled on this account")
+def verify_mfa(company_id: int | None = None, code: str = Query(...), db: Session = Depends(get_db),
+               principal=Depends(require_permission("data:write"))):
+    user = _mfa_user(db, principal, company_id)
+    if not user.mfa_secret or user.mfa_enabled:
+        raise HTTPException(400, "No pending MFA setup for this account")
     if not verify_totp(user.mfa_secret, code):
-        raise HTTPException(401,"Invalid TOTP code")
-    user.failed_login_count=0;user.locked_until=None;user.last_login_at=datetime.utcnow();db.add(SecurityEvent(company_id=user.company_id,event_type="mfa_verify",username=user.username,outcome="success",details=f"MFA verified"));db.commit();db.refresh(user)
-    return {"message":"MFA verified"}
+        raise HTTPException(401, "Invalid TOTP code")
+    user.mfa_enabled = True
+    user.failed_login_count = 0; user.locked_until = None; user.last_login_at = datetime.utcnow()
+    db.add(SecurityEvent(company_id=user.company_id, event_type="mfa_verify", username=user.username,
+                         outcome="success", details="MFA verified"))
+    db.commit(); db.refresh(user)
+    return {"message": "MFA verified"}
+
 
 @router.post("/auth/mfa/reset")
-def reset_mfa(company_id: int, refresh_token: str, db: Session = Depends(get_db)):
-    session=db.scalar(select(AuthSession).where(AuthSession.refresh_token_hash==hash_refresh_token(refresh_token)))
-    now=datetime.utcnow()
-    if not session or session.revoked_at or session.expires_at<=now:raise HTTPException(401,"Refresh token unavailable")
-    user=session.user_id
-    # recreate sessions? skip for simplicity
-    return {"message":"MFA reset placeholder"}
+def reset_mfa(company_id: int | None = None, refresh_token: str | None = None, db: Session = Depends(get_db),
+              principal=Depends(require_permission("data:write"))):
+    """Disable MFA for the authenticated user and revoke the sessions bound to that account."""
+    user = _mfa_user(db, principal, company_id)
+    if refresh_token:
+        session = db.scalar(select(AuthSession).where(AuthSession.refresh_token_hash == hash_refresh_token(refresh_token)))
+        if not session or session.user_id != user.id or session.revoked_at or session.expires_at <= datetime.utcnow():
+            raise HTTPException(401, "Refresh token unavailable")
+    user.mfa_secret = None; user.mfa_enabled = False
+    for session in db.scalars(select(AuthSession).where(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None))).all():
+        session.revoked_at = datetime.utcnow()
+    db.add(SecurityEvent(company_id=user.company_id, event_type="mfa_reset", username=user.username,
+                         outcome="success", details="MFA disabled"))
+    db.commit(); db.refresh(user)
+    return {"message": "MFA reset"}
 
 @router.post("/admin/users")
 def create_user(data:UserCreate,db:Session=Depends(get_db),principal=Depends(require_permission("admin:users"))):
@@ -1230,13 +1358,21 @@ def assign_user_role(user_id:int,data:UserRoleAssignment,db:Session=Depends(get_
 
 @router.post("/auth/refresh")
 def refresh_access(data:RefreshRequest,db:Session=Depends(get_db)):
-    session=db.scalar(select(AuthSession).where(AuthSession.refresh_token_hash==hash_refresh_token(data.refresh_token)))
     now=datetime.utcnow()
+    session=db.scalar(select(AuthSession).where(AuthSession.refresh_token_hash==hash_refresh_token(data.refresh_token)))
     if not session or session.revoked_at or session.expires_at<=now:raise HTTPException(401,"Refresh session unavailable")
     user=db.get(User,session.user_id)
     if not user or not user.active:raise HTTPException(401,"User unavailable")
-    permissions=permissions_for_user(db,user.id);token=create_access_token(str(user.id),user.company_id,permissions,settings.secret_key,settings.access_token_minutes*60)
-    return {"access_token":token,"token_type":"bearer","expires_in":settings.access_token_minutes*60,"permissions":permissions}
+    # Rotate: the presented refresh token is single-use and its old access session is revoked.
+    session.revoked_at=now
+    permissions=permissions_for_user(db,user.id)
+    token=create_access_token(str(user.id),user.company_id,permissions,settings.secret_key,settings.access_token_minutes*60)
+    refresh=create_refresh_token(); payload=decode_access_token(token,settings.secret_key)
+    db.add(AuthSession(user_id=user.id,token_id=payload["jti"],refresh_token_hash=hash_refresh_token(refresh),
+                       expires_at=now+timedelta(days=settings.refresh_token_days)))
+    db.commit()
+    return {"access_token":token,"refresh_token":refresh,"token_type":"bearer",
+            "expires_in":settings.access_token_minutes*60,"permissions":permissions}
 
 
 def _user_accessible_companies(db: Session, user: User):
@@ -1262,10 +1398,7 @@ def me_companies(request: Request, db: Session = Depends(get_db)):
     authz = request.headers.get('authorization', '')
     token = authz[7:] if authz.startswith('Bearer ') else None
     if not token: raise HTTPException(401, 'Authentication required')
-    try:
-        payload = decode_access_token(token, settings.secret_key)
-    except ValueError as exc:
-        raise HTTPException(401, str(exc))
+    payload = principal_from_token(db, token)
     me = db.get(User, int(payload["sub"])) if str(payload["sub"]).isdigit() else None
     if not me or not me.active: raise HTTPException(401, 'User unavailable')
     return [{'id': c.id, 'code': c.code, 'name': c.name, 'base_currency': c.base_currency} for c in _user_accessible_companies(db, me)]
@@ -1335,10 +1468,7 @@ def switch_company(data: SwitchCompanyRequest, request: Request, db: Session = D
     authz = request.headers.get('authorization', '')
     token = authz[7:] if authz.startswith('Bearer ') else None
     if not token: raise HTTPException(401, 'Authentication required')
-    try:
-        payload = decode_access_token(token, settings.secret_key)
-    except ValueError as exc:
-        raise HTTPException(401, str(exc))
+    payload = principal_from_token(db, token)
     current_user = db.get(User, int(payload["sub"])) if str(payload["sub"]).isdigit() else None
     if not current_user or not current_user.active: raise HTTPException(401, 'User unavailable')
     target = db.get(Company, data.company_id)
@@ -1350,7 +1480,7 @@ def switch_company(data: SwitchCompanyRequest, request: Request, db: Session = D
     permissions = permissions_for_user(db, target_user.id)
     token_out = create_access_token(str(target_user.id), target.id, permissions, settings.secret_key, settings.access_token_minutes * 60)
     refresh = create_refresh_token(); refresh_payload = decode_access_token(token_out, settings.secret_key)
-    db.add(AuthSession(user_id=target_user.id, token_id=refresh_payload["jti"], refresh_token_hash=hash_refresh_token(refresh), expires_at=datetime.utcnow() + timedelta(days=7))); db.commit()
+    db.add(AuthSession(user_id=target_user.id, token_id=refresh_payload["jti"], refresh_token_hash=hash_refresh_token(refresh), expires_at=datetime.utcnow() + timedelta(days=settings.refresh_token_days))); db.commit()
     return {"access_token": token_out, "refresh_token": refresh, "token_type": "bearer", "expires_in": settings.access_token_minutes * 60, "permissions": permissions, "company_id": target.id, "company_name": target.name, "must_change_password": target_user.must_change_password}
 
 @router.post("/auth/logout")
@@ -1385,6 +1515,9 @@ def dsr_delete(company_id: int, username: str, db: Session = Depends(get_db), pr
 
 @router.post("/admin/bulk-import")
 def bulk_import(company_id: int, entity: str, csv_text: str = Body(...), db: Session = Depends(get_db), principal=Depends(require_permission("super_admin:*"))):
+    supported_entities = {"items", "parties"}
+    if entity not in supported_entities:
+        raise HTTPException(400, f"Unsupported entity {entity}: only items and parties can be imported")
     import csv
     reader = list(csv.DictReader(csv_text.strip().splitlines()))
     if not reader: raise HTTPException(400, "No rows to import")
@@ -1465,40 +1598,57 @@ def update_sso_settings(data: SsoSettingCreate, db: Session = Depends(get_db), p
 @router.get("/auth/sso/login")
 def sso_login(db: Session = Depends(get_db)):
     obj = db.scalar(select(SsoSetting))
-    if not obj or not obj.active or not obj.issuer:
+    if not obj or not obj.active or not obj.issuer or not obj.company_id:
         raise HTTPException(404, "SSO not configured")
-    import secrets
-    state = secrets.token_urlsafe(32)
-    from app.services.oidc import auth_url
-    return RedirectResponse(url=auth_url(obj.issuer, obj.client_id, obj.redirect_uri, obj.scopes, state))
+    from app.services.oidc import auth_url, create_state
+    state, verifier, challenge = create_state(settings.secret_key, obj.issuer, obj.client_id,
+                                              obj.redirect_uri, settings.sso_state_seconds)
+    return RedirectResponse(url=auth_url(obj.issuer, obj.client_id, obj.redirect_uri, obj.scopes,
+                                         state, code_challenge=challenge))
+
 
 @router.get("/auth/sso/callback")
-def sso_callback(code: str, state: str | None = None, db: Session = Depends(get_db)):
+def sso_callback(code: str, state: str = Query(...), db: Session = Depends(get_db)):
     obj = db.scalar(select(SsoSetting))
-    if not obj or not obj.active or not obj.issuer:
+    if not obj or not obj.active or not obj.issuer or not obj.company_id:
         raise HTTPException(404, "SSO not configured")
-    from app.services.oidc import exchange_code, userinfo
-    tokens = exchange_code(obj.issuer, obj.client_id, obj.client_secret, obj.redirect_uri, code)
-    info = userinfo(obj.issuer, tokens["access_token"])
+    from app.services.oidc import exchange_code, userinfo, validate_state
+    try:
+        verifier, nonce = validate_state(state, settings.secret_key, obj.issuer, obj.client_id,
+                                         obj.redirect_uri)
+        tokens = exchange_code(obj.issuer, obj.client_id, obj.client_secret, obj.redirect_uri, code,
+                               code_verifier=verifier, nonce=nonce)
+        info = userinfo(obj.issuer, tokens["access_token"])
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(401, str(exc) or "SSO callback validation failed")
     email = (info.get("email") or info.get("preferred_username") or "").strip().lower()
-    if not email:
-        raise HTTPException(403, "SSO userinfo missing email claim")
+    if not email or info.get("email_verified") is False:
+        raise HTTPException(403, "SSO identity must provide a verified email address")
     local_part = email.split("@")[0]
-    user = db.scalar(select(User).where(User.username == local_part))
+    user = db.scalar(select(User).where(User.company_id == obj.company_id,
+                                        User.username == local_part, User.active.is_(True)))
     if not user:
-        raise HTTPException(403, f"No local user account for SSO identity {email}")
+        raise HTTPException(403, "No active local user for this SSO identity in the configured company")
     permissions = permissions_for_user(db, user.id)
     access = create_access_token(str(user.id), user.company_id, permissions, settings.secret_key, settings.access_token_minutes * 60)
     refresh = create_refresh_token()
     payload = decode_access_token(access, settings.secret_key)
-    db.add(AuthSession(user_id=user.id, token_id=payload["jti"], refresh_token_hash=hash_refresh_token(refresh), expires_at=datetime.utcnow() + timedelta(days=7)))
+    db.add(AuthSession(user_id=user.id, token_id=payload["jti"], refresh_token_hash=hash_refresh_token(refresh), expires_at=datetime.utcnow() + timedelta(days=settings.refresh_token_days)))
     db.commit()
     return {"access_token": access, "refresh_token": refresh, "token_type": "bearer", "expires_in": settings.access_token_minutes * 60, "permissions": permissions, "must_change_password": user.must_change_password}
 
 @router.post("/auth/change-password")
-def change_password(data:ChangePasswordRequest,db:Session=Depends(get_db)):
-    user=db.scalar(select(User).where(User.company_id==data.company_id,User.username==data.username.strip().lower()))
-    if not user or not user.active or not verify_password(data.current_password,user.password_hash):
+def change_password(data:ChangePasswordRequest,db:Session=Depends(get_db), principal=Depends(require_permission("data:write"))):
+    try:
+        user_id=int(principal["sub"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(401, "Authentication required")
+    user=db.get(User,user_id)
+    if not user or not user.active:
+        raise HTTPException(401,"Current credentials invalid")
+    if user.company_id != data.company_id or user.username != data.username.strip().lower():
+        raise HTTPException(403, "Password change is only allowed for the authenticated user")
+    if not verify_password(data.current_password,user.password_hash):
         raise HTTPException(401,"Current credentials invalid")
     try:
         validate_password(data.new_password)
@@ -1561,8 +1711,11 @@ def list_work_orders(company_id: int, db: Session = Depends(get_db)):
 
 @router.post("/work-orders")
 def create_work_order(data: WorkOrderCreate, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
-    if int(principal['company_id']) != data.company_id: raise HTTPException(403, "Cross-company access denied")
-    wo = WorkOrder(company_id=data.company_id, number=data.number, bom_id=data.bom_id, status=data.status,
+    require_company_access(principal, data.company_id)
+    if data.bom_id is None: raise HTTPException(400, "bom_id is required")
+    bom = db.get(BillOfMaterial, data.bom_id)
+    if not bom or bom.company_id != data.company_id: raise HTTPException(404, "BOM not found for company")
+    wo = WorkOrder(company_id=data.company_id, number=data.number, bom_id=bom.id, status=data.status,
                    planned_date=data.planned_date, scheduled_date=data.scheduled_date, quantity=data.quantity)
     db.add(wo); db.commit(); db.refresh(wo)
     return wo
@@ -1581,7 +1734,8 @@ def create_project(data: ProjectCreate, db: Session = Depends(get_db), principal
     return p
 
 @router.get("/projects/{project_id}/tasks")
-def list_project_tasks(project_id: int, db: Session = Depends(get_db)):
+def list_project_tasks(project_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    entity_for_company(db, Project, project_id, principal, "Project")
     return db.scalars(select(ProjectTask).where(ProjectTask.project_id == project_id).order_by(ProjectTask.order)).all()
 
 @router.post("/projects/{project_id}/tasks")
@@ -1664,9 +1818,10 @@ def export_invoices_xlsx(company_id: int, db: Session = Depends(get_db)):
                              headers={"Content-Disposition": "attachment; filename=invoices.xlsx"})
 
 @router.get("/invoices/{invoice_id}/pdf")
-def export_invoice_pdf(invoice_id: int, db: Session = Depends(get_db)):
+def export_invoice_pdf(invoice_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
     inv = db.scalar(select(Invoice).options(selectinload(Invoice.lines)).where(Invoice.id == invoice_id))
     if not inv: raise HTTPException(404, "Invoice not found")
+    require_company_access(principal, inv.company_id)
     party = db.get(Party, inv.party_id)
     company = db.get(Company, inv.company_id)
     from io import BytesIO
@@ -1686,9 +1841,9 @@ def export_invoice_pdf(invoice_id: int, db: Session = Depends(get_db)):
 
     # header
     header = Table([
-        [Paragraph(f"<b>{company.name if company else 'PeaOps ERP'}</b>", title_style),
-         Paragraph(f"<b>INVOICE</b><br/><b>{inv.number}</b>", styles['Heading2'])],
-        [Paragraph(f"{company.code if company else ''} &nbsp;•&nbsp; {company.base_currency if company else 'INR'}", normal),
+        [Paragraph(f"<b>{pdf_text(company.name) if company else 'PeaOps ERP'}</b>", title_style),
+         Paragraph(f"<b>INVOICE</b><br/><b>{pdf_text(inv.number)}</b>", styles['Heading2'])],
+        [Paragraph(f"{pdf_text(company.code) if company else ''} &nbsp;•&nbsp; {company.base_currency if company else 'INR'}", normal),
          Paragraph(f"{inv.invoice_date} &nbsp;•&nbsp; Due: {inv.due_date}", normal)],
     ], colWidths=[90*mm, 90*mm])
     header.setStyle(TableStyle([('VALIGN',(0,0),(-1,-1),'MIDDLE'),('BOTTOMPADDING',(0,0),(-1,-1),6)]))
@@ -1698,8 +1853,8 @@ def export_invoice_pdf(invoice_id: int, db: Session = Depends(get_db)):
     # party
     party_tbl = Table([
         [Paragraph('<b>Bill To</b>', styles['Heading3'])],
-        [Paragraph(f"{party.name if party else 'Unknown Party'} ({party.code if party else ''})" if party else 'Unknown Party', normal)],
-        [Paragraph(f"GSTIN: {party.gstin if party and party.gstin else '—'}", normal)],
+        [Paragraph(f"{pdf_text(party.name)} ({pdf_text(party.code)})" if party else 'Unknown Party', normal)],
+        [Paragraph(f"GSTIN: {pdf_text(party.gstin) if party and party.gstin else '—'}", normal)],
     ], colWidths=[180*mm])
     party_tbl.setStyle(TableStyle([('BOTTOMPADDING',(0,0),(-1,-1),2)]))
     body.append(party_tbl)
@@ -1727,7 +1882,7 @@ def export_invoice_pdf(invoice_id: int, db: Session = Depends(get_db)):
     ]))
     body.append(tbl)
     body.append(Spacer(1, 12))
-    body.append(Paragraph(f"Status: {inv.status}   •   Outstanding: {inv.outstanding}", normal))
+    body.append(Paragraph(f"Status: {pdf_text(inv.status)}   •   Outstanding: {inv.outstanding}", normal))
     body.append(Paragraph("Generated by PeaOps ERP", styles['Italic']))
 
     doc.build(body)
@@ -1739,6 +1894,7 @@ def export_invoice_pdf(invoice_id: int, db: Session = Depends(get_db)):
 def send_invoice_email(invoice_id: int, data: SendInvoiceEmailRequest, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
     inv = db.scalar(select(Invoice).options(selectinload(Invoice.lines)).where(Invoice.id == invoice_id))
     if not inv: raise HTTPException(404, "Invoice not found")
+    require_company_access(principal, inv.company_id)
     from app.core.config import settings
     import smtplib, ssl
     from email.mime.base import MIMEBase
@@ -1787,10 +1943,10 @@ def send_invoice_email(invoice_id: int, data: SendInvoiceEmailRequest, db: Sessi
     styles = getSampleStyleSheet()
     normal = styles['Normal']
     body_items = []
-    header = Table([[Paragraph(f"<b>{company.name if company else 'PeaOps ERP'}</b>", styles['Title']), Paragraph(f"<b>INVOICE</b><br/><b>{inv.number}</b>", styles['Heading2'])]], colWidths=[90*mm, 90*mm])
+    header = Table([[Paragraph(f"<b>{pdf_text(company.name) if company else 'PeaOps ERP'}</b>", styles['Title']), Paragraph(f"<b>INVOICE</b><br/><b>{pdf_text(inv.number)}</b>", styles['Heading2'])]], colWidths=[90*mm, 90*mm])
     header.setStyle(TableStyle([('VALIGN',(0,0),(-1,-1),'MIDDLE')]))
     body_items.append(header); body_items.append(Spacer(1, 6))
-    body_items.append(Paragraph(f"Bill To: {party.name if party else 'Unknown'} ({party.code if party else ''})", normal)); body_items.append(Spacer(1, 6))
+    body_items.append(Paragraph(f"Bill To: {pdf_text(party.name) if party else 'Unknown'} ({pdf_text(party.code) if party else ''})", normal)); body_items.append(Spacer(1, 6))
     rows = [['#', 'Description', 'Qty', 'Unit Price', 'Tax %', 'Net']]
     for idx, line in enumerate(inv.lines or []):
         rows.append([str(idx + 1), line.description, str(line.quantity), f"{line.unit_price:.2f}", f"{line.tax_rate:.2f}", f"{line.net_amount:.2f}"])
@@ -1820,62 +1976,101 @@ def send_invoice_email(invoice_id: int, data: SendInvoiceEmailRequest, db: Sessi
 
     db.add(AuditEvent(action="email_invoice", entity_type="invoice", entity_id=str(inv.id), details=f"to={to}")); db.commit()
     return {"sent": True, "to": to, "subject": subj}
+def _state_code(value) -> str:
+    text = (value or "").strip().upper()
+    return text[:2] if len(text) >= 2 and text[:2].isdigit() else ""
+
+
+def _hsn_for_line(db: Session, company_id: int, line: InvoiceLine) -> str:
+    item = db.scalar(select(Item).where(Item.company_id == company_id,
+                                        or_(Item.name == line.description, Item.sku == line.description)))
+    return (item.hsn_code if item and item.hsn_code else "00000000")
+
+
 @router.post("/invoices/{invoice_id}/gst-einvoice")
-def gst_einvoice(invoice_id: int, db: Session = Depends(get_db)):
+def gst_einvoice(invoice_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
     inv = db.scalar(select(Invoice).options(selectinload(Invoice.lines)).where(Invoice.id == invoice_id))
     if not inv: raise HTTPException(404, "Invoice not found")
+    require_company_access(principal, inv.company_id)
     buyer = db.get(Party, inv.party_id)
     company = db.get(Company, inv.company_id)
-    total = float(inv.total_amount or 0)
-    tax = float(inv.tax_amount or 0)
+    seller_state = (company.state_code if company else None) or _state_code(company.gstin if company else None)
+    buyer_state = _state_code(buyer.gstin if buyer else None)
+    intra_state = bool(seller_state and buyer_state and seller_state == buyer_state)
+    tax = Decimal(inv.tax_amount or 0)
+    half = (tax / 2).quantize(Decimal("0.01"))
+    cgst, sgst, igst = (half, half, Decimal("0.00")) if intra_state else (Decimal("0.00"), Decimal("0.00"), tax)
     supply_type = "B2B" if buyer and buyer.gstin else "B2C"
+    items = []
+    for idx, line in enumerate(inv.lines):
+        line_tax = Decimal(line.tax_amount)
+        line_half = (line_tax / 2).quantize(Decimal("0.01"))
+        line_cgst, line_sgst, line_igst = ((line_half, line_half, Decimal("0.00")) if intra_state
+                                          else (Decimal("0.00"), Decimal("0.00"), line_tax))
+        net = Decimal(line.net_amount)
+        items.append({
+            "SlNo": str(idx + 1),
+            "HsnCd": _hsn_for_line(db, inv.company_id, line),
+            "Dsc": line.description,
+            "Qty": float(line.quantity),
+            "UnitPrice": float(line.unit_price),
+            "AssAmt": float(net),
+            "GstRate": float(line.tax_rate),
+            "CgstAmt": float(line_cgst),
+            "SgstAmt": float(line_sgst),
+            "IgstAmt": float(line_igst),
+            "TotAmt": float(net + line_tax),
+        })
     return {
       "Version": "1.1",
-      "TranDtls": {"TaxTyp": "GST", "RegrFlg": supply_type, "SupTyp": "B2B" if supply_type == "B2B" else "B2C", "RegRev": "N", "RevType": "0"},
+      "TranDtls": {"TaxTyp": "GST", "RegrFlg": supply_type, "SupTyp": supply_type, "RegRev": "N", "RevType": "0"},
       "DocDtls": {"Typ": "INV", "No": inv.number, "Dt": inv.invoice_date.strftime("%d/%m/%Y")},
-      "SellerDtls": {"Gstin": "", "LglNm": company.name if company else "Seller", "Addr": {"Addr1": "", "Addr2": "", "Locality": "", "Loc": "", "Pin": "", "Stcd": ""}},
-      "BuyerDtls": {"Gstin": buyer.gstin or "", "LglNm": buyer.name if buyer else "Buyer", "Addr": {"Addr1": getattr(buyer, 'address', '') if buyer else "", "Loc": "", "Pin": "", "Stcd": ""}, "Pos": "32" if buyer else ""},
-      "ItemList": [{
-          "SlNo": str(idx + 1),
-          "HsnCd": "00000000",
-          "Dsc": l.description,
-          "Qty": float(l.quantity),
-          "UnitPrice": float(l.unit_price),
-          "AssAmt": float(l.quantity * l.unit_price),
-          "GstRate": float(l.tax_rate),
-          "CgstAmt": 0.0,
-          "SgstAmt": 0.0,
-          "IgstAmt": float(l.quantity * l.unit_price * l.tax_rate / 100),
-          "TotAmt": float(l.quantity * l.unit_price * (1 + l.tax_rate / 100)),
-      } for idx, l in enumerate(inv.lines)],
-      "ValDtls": {"AssVal": float(inv.subtotal or 0), "CgstVal": tax/2, "SgstVal": tax/2, "IgstVal": tax, "CesVal": 0.0, "TotInvVal": total, "Discount": 0.0}
+      "SellerDtls": {"Gstin": (company.gstin if company else None) or "", "LglNm": company.name if company else "Seller",
+                     "Addr": {"Addr1": company.address if company else "", "Addr2": "", "Locality": "", "Loc": "",
+                              "Pin": "", "Stcd": seller_state}},
+      "BuyerDtls": {"Gstin": buyer.gstin if buyer else "", "LglNm": buyer.name if buyer else "Buyer",
+                    "Addr": {"Addr1": buyer.address if buyer else "", "Loc": "", "Pin": "", "Stcd": buyer_state},
+                    "Pos": buyer_state},
+      "ItemList": items,
+      "ValDtls": {"AssVal": float(inv.subtotal or 0), "CgstVal": float(cgst), "SgstVal": float(sgst),
+                  "IgstVal": float(igst), "CesVal": 0.0, "TotInvVal": float(inv.total_amount or 0), "Discount": 0.0}
     }
 
 @router.get("/invoices/{invoice_id}/e-invoice.xml")
-def export_invoice_einvoice(invoice_id: int, db: Session = Depends(get_db)):
-    inv = db.get(Invoice, invoice_id)
+def export_invoice_einvoice(invoice_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    inv = db.scalar(select(Invoice).options(selectinload(Invoice.lines)).where(Invoice.id == invoice_id))
     if not inv: raise HTTPException(404, "Invoice not found")
+    require_company_access(principal, inv.company_id)
+    party = db.get(Party, inv.party_id)
+    company = db.get(Company, inv.company_id)
+    xe = lambda value: xml_escape("" if value is None else str(value))
+    currency = xe(inv.currency)
     lines = "".join(
-        f"<InvoiceLine><ID>{i+1}</ID><InvoicedQuantity unitCode=\"EA\">{l.quantity}</InvoicedQuantity>"
-        f"<LineExtensionAmount currencyID=\"{inv.currency}\">{l.net_amount}</LineExtensionAmount>"
-        f"<TaxTotal><TaxAmount currencyID=\"{inv.currency}\">{l.tax_amount}</TaxAmount></TaxTotal></InvoiceLine>"
+        f"<InvoiceLine><ID>{i+1}</ID><InvoicedQuantity unitCode=\"EA\">{xe(l.quantity)}</InvoicedQuantity>"
+        f"<cbc:Description>{xe(l.description)}</cbc:Description>"
+        f"<LineExtensionAmount currencyID=\"{currency}\">{xe(l.net_amount)}</LineExtensionAmount>"
+        f"<TaxTotal><TaxAmount currencyID=\"{currency}\">{xe(l.tax_amount)}</TaxAmount></TaxTotal></InvoiceLine>"
         for i, l in enumerate(inv.lines))
     xml = (f"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
            f"<Invoice xmlns=\"urn:oasis:names:specification:ubl:schema:xsd:Invoice-2\" xmlns:cac=\"urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2\" xmlns:cbc=\"urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2\">"
            f"<cbc:CustomizationID>urn:peaops:einvoice:1.0</cbc:CustomizationID>"
-           f"<cbc:ID>{inv.number}</cbc:ID><cbc:IssueDate>{inv.invoice_date}</cbc:IssueDate>"
-           f"<cbc:DueDate>{inv.due_date}</cbc:DueDate>"
-           f"<cac:AccountingSupplierParty><cac:Party><cbc:EndpointID>{inv.company_id}</EndpointID></cac:Party></cac:AccountingSupplierParty>"
-           f"<cac:AccountingCustomerParty><cac:Party><cbc:EndpointID>{inv.party_id}</EndpointID></cac:Party></cac:AccountingCustomerParty>"
-           f"<cac:TaxTotal><cbc:TaxAmount currencyID=\"{inv.currency}\">{inv.tax_amount}</cbc:TaxAmount></cac:TaxTotal>"
-           f"<cac:LegalMonetaryTotal><cbc:LineExtensionAmount currencyID=\"{inv.currency}\">{inv.subtotal}</cbc:LineExtensionAmount>"
-           f"<cbc:TaxExclusiveAmount currencyID=\"{inv.currency}\">{inv.subtotal}</cbc:TaxExclusiveAmount>"
-           f"<cbc:PayableAmount currencyID=\"{inv.currency}\">{inv.total_amount}</cbc:PayableAmount></cac:LegalMonetaryTotal>"
+           f"<cbc:ID>{xe(inv.number)}</cbc:ID><cbc:IssueDate>{xe(inv.invoice_date)}</cbc:IssueDate>"
+           f"<cbc:DueDate>{xe(inv.due_date)}</cbc:DueDate>"
+           f"<cac:AccountingSupplierParty><cac:Party><cbc:EndpointID>{xe(inv.company_id)}</cbc:EndpointID>"
+           f"<cbc:RegistrationName>{xe(company.name) if company else ''}</cbc:RegistrationName>"
+           f"<cbc:RegistrationGstin>{xe(company.gstin) if company else ''}</cbc:RegistrationGstin></cac:Party></cac:AccountingSupplierParty>"
+           f"<cac:AccountingCustomerParty><cac:Party><cbc:EndpointID>{xe(inv.party_id)}</cbc:EndpointID>"
+           f"<cbc:RegistrationName>{xe(party.name) if party else ''}</cbc:RegistrationName></cac:Party></cac:AccountingCustomerParty>"
+           f"<cac:TaxTotal><cbc:TaxAmount currencyID=\"{currency}\">{xe(inv.tax_amount)}</cbc:TaxAmount></cac:TaxTotal>"
+           f"<cac:LegalMonetaryTotal><cbc:LineExtensionAmount currencyID=\"{currency}\">{xe(inv.subtotal)}</cbc:LineExtensionAmount>"
+           f"<cbc:TaxExclusiveAmount currencyID=\"{currency}\">{xe(inv.subtotal)}</cbc:TaxExclusiveAmount>"
+           f"<cbc:PayableAmount currencyID=\"{currency}\">{xe(inv.total_amount)}</cbc:PayableAmount></cac:LegalMonetaryTotal>"
            f"{lines}</Invoice>")
+    safe_name = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in str(inv.number))
     return StreamingResponse(iter([xml]), media_type="application/xml",
-                             headers={"Content-Disposition": f"attachment; filename=invoice-{inv.number}.xml"})
+                             headers={"Content-Disposition": f"attachment; filename=invoice-{safe_name}.xml"})
 
-def _document_pdf_response(db: Session, obj_type: str, obj_id: int):
+def _document_pdf_response(db: Session, obj_type: str, obj_id: int, principal: dict | None = None):
     Company_obj = None
     Party_obj = None
     if obj_type == 'sales_quote':
@@ -1920,6 +2115,8 @@ def _document_pdf_response(db: Session, obj_type: str, obj_id: int):
     else:
         raise HTTPException(400, 'Unknown document type')
     if not obj: raise HTTPException(404, f'{doc_type} not found')
+    if principal is not None:
+        require_company_access(principal, obj.company_id)
     Party_obj = db.get(Party, party_id)
     Company_obj = db.get(Company, obj.company_id)
     lines = []
@@ -1946,26 +2143,26 @@ def _document_pdf_response(db: Session, obj_type: str, obj_id: int):
     return {'buf': buf, 'file_name': f"{doc_type.replace(' ', '-').lower()}-{obj.number}.pdf", 'obj': obj, 'party': Party_obj, 'company': Company_obj}
 
 @router.get("/sales-quotes/{quote_id}/pdf")
-def export_quote_pdf(quote_id: int, db: Session = Depends(get_db)):
-    info = _document_pdf_response(db, 'sales_quote', quote_id)
+def export_quote_pdf(quote_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    info = _document_pdf_response(db, 'sales_quote', quote_id, principal)
     headers = {"Content-Disposition": f"attachment; filename={info['file_name']}"}
     return StreamingResponse(iter([info['buf'].getvalue()]), media_type="application/pdf", headers=headers)
 
 @router.get("/sales-orders/{order_id}/pdf")
-def export_order_pdf(order_id: int, db: Session = Depends(get_db)):
-    info = _document_pdf_response(db, 'sales_order', order_id)
+def export_order_pdf(order_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    info = _document_pdf_response(db, 'sales_order', order_id, principal)
     return StreamingResponse(iter([info['buf'].getvalue()]), media_type="application/pdf",
                              headers={"Content-Disposition": f"attachment; filename={info['file_name']}"})
 
 @router.get("/purchase-orders/{order_id}/pdf")
-def export_po_pdf(order_id: int, db: Session = Depends(get_db)):
-    info = _document_pdf_response(db, 'purchase_order', order_id)
+def export_po_pdf(order_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    info = _document_pdf_response(db, 'purchase_order', order_id, principal)
     return StreamingResponse(iter([info['buf'].getvalue()]), media_type="application/pdf",
                              headers={"Content-Disposition": f"attachment; filename={info['file_name']}"})
 
 @router.post("/sales-quotes/{quote_id}/send-email")
 def send_quote_email(quote_id: int, data: SendInvoiceEmailRequest, db: Session = Depends(get_db), principal=Depends(require_permission("sales:write"))):
-    info = _document_pdf_response(db, 'sales_quote', quote_id)
+    info = _document_pdf_response(db, 'sales_quote', quote_id, principal)
     body = data.body or f"Please find attached quote {info['obj'].number}.\nTotal: {info['obj'].currency} {info['obj'].total_amount}\nValid until: {info['obj'].valid_until}\n\nRegards"
     subj = data.subject or f"Sales Quote {info['obj'].number} from PeaOps ERP"
     from app.services.email_sender import send_email
@@ -1973,7 +2170,7 @@ def send_quote_email(quote_id: int, data: SendInvoiceEmailRequest, db: Session =
 
 @router.post("/sales-orders/{order_id}/send-email")
 def send_order_email(order_id: int, data: SendInvoiceEmailRequest, db: Session = Depends(get_db), principal=Depends(require_permission("sales:write"))):
-    info = _document_pdf_response(db, 'sales_order', order_id)
+    info = _document_pdf_response(db, 'sales_order', order_id, principal)
     body = data.body or f"Please find attached sales order {info['obj'].number}.\nTotal: {info['obj'].currency} {info['obj'].total_amount}\n\nRegards"
     subj = data.subject or f"Sales Order {info['obj'].number}"
     from app.services.email_sender import send_email
@@ -1981,7 +2178,7 @@ def send_order_email(order_id: int, data: SendInvoiceEmailRequest, db: Session =
 
 @router.post("/purchase-orders/{order_id}/send-email")
 def send_po_email(order_id: int, data: SendInvoiceEmailRequest, db: Session = Depends(get_db), principal=Depends(require_permission("procurement:write"))):
-    info = _document_pdf_response(db, 'purchase_order', order_id)
+    info = _document_pdf_response(db, 'purchase_order', order_id, principal)
     body = data.body or f"Please find attached purchase order {info['obj'].number}.\nTotal: {info['obj'].currency} {info['obj'].total_amount}\nPromised: {info['obj'].promised_date}\n\nRegards"
     subj = data.subject or f"Purchase Order {info['obj'].number}"
     from app.services.email_sender import send_email
@@ -2011,16 +2208,36 @@ def schedule_saved_report(report_id: int, schedule_cron: str = Query(min_length=
 
 # --- Phase 5: tenant provisioning ---
 @router.post("/admin/tenants")
+@router.post("/tenant/provision")
 def provision_tenant(data: TenantCreate, db: Session = Depends(get_db), principal=Depends(require_permission("admin:tenants"))):
-    from app.security.rules import hash_password
-    existing = db.scalar(select(Tenant).where(Tenant.slug == data.slug))
-    if existing: raise HTTPException(409, "Tenant slug already in use")
-    code = data.slug.upper()[:20]
-    company = Company(code=code, name=data.name, base_currency=data.base_currency)
+    slug = data.slug.strip().lower()
+    code = slug.upper()[:20]
+    if db.scalar(select(Tenant).where(Tenant.slug == slug)) or db.scalar(select(Company).where(Company.code == code)):
+        raise HTTPException(409, "Tenant slug or company code already in use")
+    try:
+        password_hash = hash_password(data.admin_password)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    company = Company(code=code, name=data.name.strip(), base_currency=data.base_currency.upper())
     db.add(company); db.flush()
-    tenant = Tenant(company_id=company.id, slug=data.slug, plan=data.plan, max_users=data.max_users, region=data.region)
-    admin = User(company_id=company.id, username=data.admin_username.lower(), display_name=data.admin_display_name, password_hash=hash_password(data.admin_password))
-    db.add_all([tenant, admin])
-    db.add(SecurityEvent(company_id=company.id, event_type="tenant_provision", username=data.admin_username, outcome="success", details=f"plan={data.plan} region={data.region}"))
-    db.commit(); db.refresh(tenant)
-    return {"id": tenant.id, "slug": tenant.slug, "company_id": company.id, "plan": tenant.plan, "region": tenant.region}
+    tenant = Tenant(company_id=company.id, slug=slug, plan=data.plan, max_users=data.max_users, region=data.region)
+    role = Role(company_id=company.id, code="company_admin", name="Company Administrator", system_role=True)
+    db.add(role); db.flush()
+    db.add_all([RolePermission(role_id=role.id, permission="admin:*"),
+                RolePermission(role_id=role.id, permission="data:view")])
+    admin = User(company_id=company.id, username=data.admin_username.strip().lower(),
+                 display_name=data.admin_display_name, password_hash=password_hash,
+                 must_change_password=True)
+    db.add_all([tenant, admin]); db.flush()
+    db.add(UserRole(user_id=admin.id, role_id=role.id))
+    db.add(SecurityEvent(company_id=company.id, event_type="tenant_provision", username=admin.username,
+                         outcome="success", details=f"plan={data.plan} region={data.region}"))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Tenant slug or company code already in use")
+    db.refresh(tenant)
+    return {"id": tenant.id, "slug": tenant.slug, "company_id": company.id, "plan": tenant.plan,
+            "region": tenant.region, "admin_user_id": admin.id, "admin_username": admin.username,
+            "admin_must_change_password": True}

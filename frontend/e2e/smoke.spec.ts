@@ -28,3 +28,28 @@ test('print button renders', async ({ page }) => {
   await page.goto(`${BASE}/#/finance/invoices`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('button:has-text("Print")')).toBeVisible();
 });
+
+test('protected invoice PDF downloads with the session token', async ({ page }) => {
+  await page.goto(`${BASE}/#/finance/invoices`, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('button', { name: 'Action' }).click();
+  await page.getByLabel('Action').selectOption({ label: 'Download PDF' });
+  const [download] = await Promise.all([
+    page.waitForEvent('download', { timeout: 15_000 }),
+    page.getByRole('button', { name: 'Run' }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe('invoice.pdf');
+});
+
+test('mobile navigation opens from the menu button', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${BASE}/#/dashboard`, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('button', { name: /Menu/ }).click();
+  await expect(page.locator('aside.sidebar.open')).toBeVisible();
+});
+
+test('HR and payroll pages are reachable', async ({ page }) => {
+  await page.goto(`${BASE}/#/hr/hr-payroll-runs`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('h1:has-text("Payroll runs")')).toBeVisible();
+  await page.goto(`${BASE}/#/hr/hr-time-entries`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('h1:has-text("Project timesheets")')).toBeVisible();
+});

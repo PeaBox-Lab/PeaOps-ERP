@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=PeaOps ERP
+Comment=Start PeaOps ERP in the background
+Exec=__EXEC__
+Icon=__ICON__
+Terminal=false
+Categories=Office;Business;
+StartupNotify=false

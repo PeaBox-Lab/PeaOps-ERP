@@ -1,0 +1,12 @@
+# Minimal Alertmanager configuration. Add a real receiver (email, Slack,
+# webhook) before relying on alerts for production operations.
+route:
+  group_by: ['alertname', 'severity']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 12h
+  receiver: 'ops-log'
+
+receivers:
+  - name: 'ops-log'
+    # Alerts are visible in the Alertmanager UI until a receiver is configured.

@@ -5,6 +5,7 @@ import { ErrorNote, Field, Select, Toast } from './ui';
 const CID = () => {
   try { return (JSON.parse(localStorage.getItem('peaops.session.v1') ?? '{}') as { companyId?: number }).companyId ?? 1; } catch { return 1; }
 };
+const resolveSource = (src: string | (() => string)) => typeof src === 'function' ? src() : src;
 const today = () => new Date().toISOString().slice(0, 10);
 
 export type FieldSpec = {
@@ -12,15 +13,18 @@ export type FieldSpec = {
   type?: 'text' | 'number' | 'date' | 'select' | 'textarea' | 'checkbox' | 'password';
   required?: boolean; def?: string; placeholder?: string;
   options?: Array<[string, string]>;
-  optionsFrom?: { path: string; value: string; label: string; filterKey?: string; filterValue?: string };
+  optionsFrom?: { path: string | (() => string); value: string; label: string; filterKey?: string; filterValue?: string };
   asNumber?: boolean; min?: number; max?: number; step?: string;
 };
-export type LineSpec = { key: string; label: string; type?: 'text' | 'number' | 'select'; required?: boolean; def?: string; placeholder?: string; optionsFrom?: { path: string; value: string; label: string; filterKey?: string; filterValue?: string }; asNumber?: boolean };
+export type LineSpec = { key: string; label: string; type?: 'text' | 'number' | 'select'; required?: boolean; def?: string; placeholder?: string; optionsFrom?: { path: string | (() => string); value: string; label: string; filterKey?: string; filterValue?: string }; asNumber?: boolean };
 export type FormSpec = {
   title: string;
   fields: FieldSpec[];
   lines?: { key: string; label: string; addLabel?: string; minRows?: number; columns: LineSpec[] };
   transform?: (payload: Record<string, unknown>) => Record<string, unknown>;
+  /** Some backend endpoints take query parameters instead of a JSON body. */
+  query?: boolean;
+  method?: 'POST' | 'PUT';
 };
 
 const num = (v: string) => Number(v || 0);
@@ -36,7 +40,7 @@ function useRemoteOptions(fields: FieldSpec[]) {
       for (const f of wanted) {
         const spec = f.optionsFrom!;
         try {
-          const rows = await api<Array<Record<string, unknown>>>(spec.path);
+          const rows = await api<Array<Record<string, unknown>>>(resolveSource(spec.path));
           let filtered = rows as Array<Record<string, unknown>>;
           if (spec.filterKey) filtered = filtered.filter(r => String(r[spec.filterKey!]).toLowerCase() === String(spec.filterValue).toLowerCase());
           out[f.key] = filtered.map(r => [String(r[spec.value]), String(r[spec.label])] as [string, string]);
@@ -45,7 +49,7 @@ function useRemoteOptions(fields: FieldSpec[]) {
       if (!cancelled) setCache(out);
     })();
     return () => { cancelled = true; };
-  }, [fields]);
+  }, [fields, CID()]);
   return cache;
 }
 
@@ -60,7 +64,7 @@ function useLineRemoteOptions(columns: LineSpec[] | undefined) {
       for (const c of wanted) {
         const spec = c.optionsFrom!;
         try {
-          const rows = await api<Array<Record<string, unknown>>>(spec.path);
+          const rows = await api<Array<Record<string, unknown>>>(resolveSource(spec.path));
           let filtered = rows as Array<Record<string, unknown>>;
           if (spec.filterKey) filtered = filtered.filter(r => String(r[spec.filterKey!]).toLowerCase() === String(spec.filterValue).toLowerCase());
           out[c.key] = filtered.map(r => [String(r[spec.value]), String(r[spec.label])] as [string, string]);
@@ -69,11 +73,11 @@ function useLineRemoteOptions(columns: LineSpec[] | undefined) {
       if (!cancelled) setCache(out);
     })();
     return () => { cancelled = true; };
-  }, [columns]);
+  }, [columns, CID()]);
   return cache;
 }
 
-export default function SpecForm({ spec, resolvePath, recordId, onDone }: { spec: FormSpec; resolvePath: (recordId: string) => string; recordId?: boolean; onDone: (msg: string) => void }) {
+export default function SpecForm({ spec, resolvePath, recordId, onDone }: { spec: FormSpec; resolvePath: (recordId: string, values: Record<string, string>) => string; recordId?: boolean; onDone: (msg: string) => void }) {
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(spec.fields.map(f => [f.key, f.def ?? (f.type === 'date' ? today() : f.type === 'checkbox' ? 'false' : '')])));
   const [lineRows, setLineRows] = useState<Array<Record<string, string>>>(() => (spec.lines ? Array.from({ length: spec.lines.minRows ?? 1 }, () => Object.fromEntries(spec.lines!.columns.map(c => [c.key, c.def ?? '']))) : []));
   const [record, setRecord] = useState('1');
@@ -138,8 +142,17 @@ export default function SpecForm({ spec, resolvePath, recordId, onDone }: { spec
         });
       }
       if (spec.transform) Object.assign(payload, spec.transform(payload));
-      const path = resolvePath(record);
-      const res = await api<Row>(path, { method: 'POST', body: JSON.stringify(payload) });
+      const path = resolvePath(record, values);
+      const qs = new URLSearchParams();
+      for (const [k, v] of Object.entries(payload)) {
+        if (v === null || v === undefined || v === '') continue;
+        if (Array.isArray(v) || typeof v === 'object') continue;
+        qs.set(k, String(v));
+      }
+      const init: RequestInit = spec.query
+        ? { method: spec.method ?? 'POST' }
+        : { method: spec.method ?? 'POST', body: JSON.stringify(payload) };
+      const res = await api<Row>(spec.query ? `${path}?${qs.toString()}` : path, init);
       if (res && typeof res === 'object' && typeof (res as Record<string, unknown>).mailto === 'string') {
         const mailto = String((res as Record<string, unknown>).mailto);
         const m = 'SMTP not configured — opening your mail client…'; setMsg(m); onDone(m); window.open(mailto, '_self'); return;

@@ -12,7 +12,7 @@ Sign in with your **Company ID**, **username** and **password**. If your account
 ### 2. Navigate
 After sign-in you land on the **Overview** dashboard (live readiness, request counters, your permissions).
 Use the sidebar for modules: Overview, and each business module (Finance, Sales, Procurement, Inventory,
-CRM, Manufacturing, Projects, Maintenance & Assets, Consolidation & Treasury, Reports, Administration, Platform).
+CRM, Manufacturing, Projects, HR & Payroll, Maintenance & Assets, Consolidation & Treasury, Reports, Administration, Platform).
 
 ### 3. View and create records
 Every module page has three tabs:
@@ -31,6 +31,8 @@ Most create actions in the Finance module also have live validation (e.g. journa
 - **Procurement:** create purchase request → submit → RFQ → compare quotes → PO → receive goods → integrated supplier invoice.
 - **Finance:** create invoice → post → receive payment → allocate payment to the invoice.
 - **Inventory:** set reorder policies → record movements → watch reorder alerts → transfer stock.
+- **HR & payroll:** create departments/designations → add employees → mark attendance → open leave balances → apply and approve leave → save salary structures → generate payroll → review payslips. Expense claims use the same approval model.
+- **Projects:** create a project/task → log time in HR & Payroll → Projects → View project profitability.
 - **Reports:** open Reports module → pick KPI / statement / performance → save the report → schedule it.
 
 ### 5. Approvals and maker-checker

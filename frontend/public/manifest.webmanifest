@@ -1,0 +1,13 @@
+{
+  "name": "PeaOps ERP",
+  "short_name": "PeaOps",
+  "description": "Finance, inventory, sales, purchasing and operations for growing businesses.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f766e",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

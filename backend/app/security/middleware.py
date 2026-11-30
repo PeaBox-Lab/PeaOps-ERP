@@ -1,9 +1,10 @@
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
-from app.core.config import settings
+from app.core.db import SessionLocal
 from .policy import permission_for
-from .rules import decode_access_token, authorize
+from .rules import authorize
+from .service import principal_from_token
 import json
 
 async def authorization_policy(request: Request, call_next):
@@ -15,12 +16,14 @@ async def authorization_policy(request: Request, call_next):
     if not header.startswith('Bearer '):
         return JSONResponse(status_code=401, content={'detail': 'Authentication required'})
     try:
-        principal = decode_access_token(header[7:], settings.secret_key)
+        with SessionLocal() as db:
+            principal = principal_from_token(db, header[7:])
         authorize(set(principal.get('permissions', [])), required)
     except PermissionError as exc:
         return JSONResponse(status_code=403, content={'detail': str(exc)})
-    except ValueError as exc:
-        return JSONResponse(status_code=401, content={'detail': str(exc)})
+    except (HTTPException, ValueError) as exc:
+        detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+        return JSONResponse(status_code=401, content={'detail': detail})
 
     # Enforce company isolation for non-wildcard users
     perms = set(principal.get('permissions', []))

@@ -1,0 +1,151 @@
+"""HR/payroll math, tenant isolation and project timesheet coverage."""
+import uuid
+from datetime import date
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
+
+from app.core.db import SessionLocal
+from app.domain.models import Company, Role, RolePermission, User, UserRole
+from app.domain.payroll_rules import calculate_payslip
+from app.main import app
+from app.security.rules import hash_password
+
+client = TestClient(app)
+PASSWORD = "Admin@123456"
+
+
+def _seed_company(prefix: str):
+    suffix = uuid.uuid4().hex[:8]
+    with SessionLocal() as db:
+        company = Company(code=f"{prefix}-{suffix}", name=f"{prefix} {suffix}", base_currency="INR")
+        db.add(company); db.flush()
+        role = Role(company_id=company.id, code="company_admin", name="Company Administrator", system_role=True)
+        db.add(role); db.flush()
+        db.add(RolePermission(role_id=role.id, permission="admin:*"))
+        user = User(company_id=company.id, username="admin", display_name="Admin",
+                    password_hash=hash_password(PASSWORD))
+        db.add(user); db.flush()
+        db.add(UserRole(user_id=user.id, role_id=role.id))
+        db.commit()
+        return company.id, suffix
+
+
+def _auth(company_id: int):
+    r = client.post("/api/v1/auth/login", json={"company_id": company_id, "username": "admin",
+                                                "password": PASSWORD})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+def test_payroll_math_is_deterministic_and_statutory():
+    structure = SimpleNamespace(basic="20000", hra="5000", conveyance="1000",
+                                special_allowance="4000", other_allowances="0",
+                                pf_applicable=True, esi_applicable=True,
+                                professional_tax="0", income_tax="1000")
+    employee = SimpleNamespace(pf_applicable=True, esi_applicable=True)
+    calc = calculate_payslip(structure, employee)
+
+    assert calc["gross"] == 30000
+    assert calc["pf_employee"] == 1800 and calc["pf_employer"] == 1800
+    assert calc["esi_employee"] == 0 and calc["esi_employer"] == 0
+    assert calc["professional_tax"] == 200 and calc["income_tax"] == 1000
+    assert calc["total_deductions"] == 3000 and calc["net_pay"] == 27000
+
+    low_income = SimpleNamespace(basic="12000", hra="3000", conveyance="500",
+                                 special_allowance="0", other_allowances="0",
+                                 pf_applicable=True, esi_applicable=True,
+                                 professional_tax="0", income_tax="0")
+    low = calculate_payslip(low_income)
+    assert low["gross"] == 15500
+    assert low["pf_employee"] == 1440
+    assert low["esi_employee"] == 116.25 and low["esi_employer"] == 271.25
+    assert low["professional_tax"] == 0
+    assert low["net_pay"] == 13943.75
+
+
+def test_hr_writes_are_tenant_scoped():
+    a_id, suffix_a = _seed_company("HRA")
+    b_id, _ = _seed_company("HRB")
+    ha, hb = _auth(a_id), _auth(b_id)
+
+    employee = client.post("/api/v1/hr/employees", json={
+        "company_id": a_id, "employee_code": f"EMP-{suffix_a}", "first_name": "Asha",
+        "joining_date": str(date.today()), "pan": "ABCDE1234F", "uan": "100000000001",
+        "pf_applicable": True, "esi_applicable": True,
+    }, headers=ha)
+    assert employee.status_code == 200, employee.text
+    employee_id = employee.json()["id"]
+
+    balance = client.post("/api/v1/hr/leave-balances", json={
+        "company_id": a_id, "employee_id": employee_id, "leave_type": "casual",
+        "year": date.today().year, "opening_balance": 12,
+    }, headers=ha)
+    assert balance.status_code == 200, balance.text
+
+    leave = client.post("/api/v1/hr/leave-requests", json={
+        "company_id": a_id, "employee_id": employee_id, "leave_type": "casual",
+        "from_date": "2026-12-01", "to_date": "2026-12-02", "reason": "Personal",
+    }, headers=ha)
+    assert leave.status_code == 200, leave.text
+
+    assert client.get(f"/api/v1/hr/employees?company_id={a_id}", headers=hb).status_code == 403
+    assert client.patch(f"/api/v1/hr/employees/{employee_id}", json={"first_name": "Intruder"},
+                        headers=hb).status_code == 403
+    assert client.post(f"/api/v1/hr/leave-requests/{leave.json()['id']}/approve",
+                       json={"approved": True, "decided_by": "intruder"}, headers=hb).status_code == 403
+
+    approve = client.post(f"/api/v1/hr/leave-requests/{leave.json()['id']}/approve",
+                          json={"approved": True, "decided_by": "manager"}, headers=ha)
+    assert approve.status_code == 200, approve.text
+    remaining = client.get(f"/api/v1/hr/leave-balances?company_id={a_id}", headers=ha).json()
+    assert any(b["balance"] == 10 for b in remaining)
+
+
+def test_payroll_generation_and_project_profitability():
+    company_id, suffix = _seed_company("PAY")
+    headers = _auth(company_id)
+    employee = client.post("/api/v1/hr/employees", json={
+        "company_id": company_id, "employee_code": f"PAY-{suffix}", "first_name": "Ravi",
+        "joining_date": str(date.today()),
+    }, headers=headers).json()
+    structure = client.post("/api/v1/hr/salary-structures", json={
+        "company_id": company_id, "employee_id": employee["id"], "effective_from": str(date.today()),
+        "basic": "20000", "hra": "5000", "conveyance": "1000", "special_allowance": "4000",
+        "pf_applicable": True, "esi_applicable": True, "income_tax": "1000",
+    }, headers=headers)
+    assert structure.status_code == 200, structure.text
+
+    run = client.post("/api/v1/payroll/runs", json={
+        "company_id": company_id, "period_start": "2026-11-01", "period_end": "2026-11-30",
+    }, headers=headers)
+    assert run.status_code == 200, run.text
+    assert run.json()["employee_count"] == 1
+    assert float(run.json()["total_net"]) == 27000
+
+    slips = client.get(f"/api/v1/payroll/runs/{run.json()['id']}/payslips", headers=headers)
+    assert slips.status_code == 200 and len(slips.json()) == 1
+    company_slips = client.get(f"/api/v1/payroll/payslips?company_id={company_id}&run_id={run.json()['id']}", headers=headers)
+    assert company_slips.status_code == 200 and len(company_slips.json()) == 1
+    detail = client.get(f"/api/v1/payroll/payslips/{slips.json()[0]['id']}", headers=headers)
+    assert detail.status_code == 200
+    assert float(detail.json()["components"]["pf_employee"]) == 1800
+
+    project = client.post("/api/v1/projects", json={
+        "company_id": company_id, "code": f"PRJ-{suffix}", "name": "Billable project",
+        "start_date": str(date.today()),
+    }, headers=headers).json()
+    entry = client.post(f"/api/v1/projects/{project['id']}/time-entries", json={
+        "company_id": company_id, "project_id": project["id"], "employee_id": employee["id"],
+        "work_date": "2026-11-18", "hours": 8, "description": "Build payroll",
+        "billable": True, "hourly_rate": "1500", "hourly_cost": "600",
+    }, headers=headers)
+    assert entry.status_code == 200, entry.text
+    assert float(entry.json()["amount"]) == 12000
+    time_entries = client.get(f"/api/v1/hr/time-entries?company_id={company_id}&project_id={project['id']}", headers=headers)
+    assert time_entries.status_code == 200 and len(time_entries.json()) == 1
+
+    profit = client.get(f"/api/v1/projects/{project['id']}/profitability", headers=headers)
+    assert profit.status_code == 200, profit.text
+    assert float(profit.json()["revenue"]) == 12000
+    assert float(profit.json()["margin"]) == 7200
