@@ -11,7 +11,8 @@ PeaOps is an Apache-2.0, GitHub-ready, on-prem/server-first ERP foundation for s
 - Responsive UI fixes, protected downloads, PWA shell, role-aware navigation and guided HR forms.
 - Clean-VM installers, opt-in monitoring, load-test gates, backup/restore drills and a hidden-console desktop launcher.
 - Phase 1 finance core: subledger-to-GL sync, bank reconciliation workbench, budgets/variance, cash flow, multi-currency and FX revaluation, fixed-asset GL lifecycle, credit/debit notes and reversible journals.
-- 147 automated backend tests plus frontend type-check and production build coverage.
+- PeaWork-HRMS bridge: API pull and offline JSON dump import of finalized payroll accounting exports into replay-safe, source-linked GL journals; HR remains the system of record.
+- 153 automated backend tests plus frontend type-check and production build coverage.
 
 ## v0.8.2 highlights
 

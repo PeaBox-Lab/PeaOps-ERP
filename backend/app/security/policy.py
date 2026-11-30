@@ -14,7 +14,7 @@ POLICIES=[
  RoutePolicy('POST','/api/v1/sales-','sales:write'),RoutePolicy('POST','/api/v1/price-lists','sales:configure'),
  RoutePolicy('POST','/api/v1/purchase-','procurement:write'),RoutePolicy('POST','/api/v1/rfqs','procurement:write'),
  RoutePolicy('POST','/api/v1/supplier-','procurement:write'),RoutePolicy('POST','/api/v1/inventory/','inventory:write'),
- RoutePolicy('POST','/api/v1/stock-transfers','inventory:transfer'),RoutePolicy('POST','/api/v1/integration/','integration:operate'),
+ RoutePolicy('POST','/api/v1/stock-transfers','inventory:transfer'),RoutePolicy('POST','/api/v1/integration/','integration:operate'),RoutePolicy('POST','/api/v1/integrations/','integration:operate'),
  RoutePolicy('POST','/api/v1/reports/saved','reports:manage'),RoutePolicy('POST','/api/v1/reports/run','reports:run'),
  RoutePolicy('POST','/api/v1/finance/','finance:post'),RoutePolicy('PATCH','/api/v1/finance/','finance:post'),
  RoutePolicy('DELETE','/api/v1/finance/','finance:post'),

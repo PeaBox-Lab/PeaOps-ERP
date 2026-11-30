@@ -625,6 +625,30 @@ class IntegrationEvent(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class PeaworkConnection(Base):
+    """One configured PeaWork HRMS org mapped to one PeaOps company.
+
+    The HRMS bearer token is never stored here: ``credential_env`` names the
+    environment variable that supplies it at request time.
+    """
+    __tablename__ = "peawork_connections"
+    __table_args__ = (UniqueConstraint("company_id", name="uq_peawork_connection_company"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    base_url: Mapped[str] = mapped_column(String(255))
+    organization_id: Mapped[str] = mapped_column(String(80))
+    credential_env: Mapped[str] = mapped_column(String(120))
+    salary_expense_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
+    statutory_payable_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
+    employer_statutory_expense_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
+    employer_statutory_payable_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
+    salary_clearing_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
+    account_mappings_json: Mapped[str] = mapped_column(Text, default="{}")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class DocumentLink(Base):
     __tablename__ = "document_links"
     __table_args__ = (UniqueConstraint("company_id", "source_type", "source_id", "target_type", "target_id", name="uq_document_link"),)

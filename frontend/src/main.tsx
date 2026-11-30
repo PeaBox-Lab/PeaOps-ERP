@@ -20,7 +20,7 @@ type PageCfg = {
   post?: { label: string; path: string | ((values: Record<string, string>) => string); body?: string };
   form?: TypedFormKind;
   spec?: FormSpec;
-  actions?: Action[]; note?: string; writePermission?: string;
+  actions?: Action[]; note?: string; writePermission?: string; writePermissions?: string[];
 };
 type ModuleCfg = { id: string; label: string; icon: string; pages: PageCfg[] };
 
@@ -31,7 +31,9 @@ function EntityPage({ page, record }: { page: PageCfg; record?: string }) {
   const [actionValue, setActionValue] = useState(record ?? '1'); const [actionIdx, setActionIdx] = useState(0);
   const [tab, setTab] = useState<'view' | 'create' | 'actions'>('view');
   const session = loadSession();
-  const writable = page.writePermission ? hasExactPermission(session, page.writePermission) : canWrite(session);
+  const writable = page.writePermissions
+    ? page.writePermissions.every(permission => hasExactPermission(session, permission))
+    : page.writePermission ? hasExactPermission(session, page.writePermission) : canWrite(session);
   const actions = (page.actions ?? []).filter(a => !a.permission || hasExactPermission(session, a.permission));
   const actionIndex = Math.min(actionIdx, Math.max(0, actions.length - 1));
   const action = actions[actionIndex];
@@ -54,7 +56,7 @@ function EntityPage({ page, record }: { page: PageCfg; record?: string }) {
   const runAction = async () => {
     const a = action; if (!a) return; setError(''); setMsg('');
     try {
-      if (a.method === 'GET' && /\.(pdf|xml|csv|xlsx)$/i.test(a.path(actionValue))) {
+      if (a.method === 'GET' && /\.(pdf|xml|csv|xlsx|json)$/i.test(a.path(actionValue))) {
         if (a.download) await apiDownload(a.path(actionValue), a.download);
         else await apiPreview(a.path(actionValue));
         setMsg('Document opened');
@@ -714,6 +716,47 @@ const M: ModuleCfg[] = [
       { key: 'code', label: '6-digit code', required: true, def: '', placeholder: '123456' },
     ] } }], note: 'Copy the secret into your authenticator, then verify. Setup applies to your signed-in account.' },
   ]},
+  { id: 'integrate', label: 'Integrations', icon: '⇄', pages: [
+    { id: 'pw-connection', title: 'PeaWork connection', getPath: '/integrations/peawork/connections', empty: 'No PeaWork connection configured.',
+      post: { label: 'Save connection', path: '/integrations/peawork/connections' },
+      spec: { title: 'PeaWork connection', fields: [
+        { key: 'base_url', label: 'PeaWork base URL', required: true, def: 'https://hr.example.com' },
+        { key: 'organization_id', label: 'PeaWork organisation ID', required: true, def: '11111111-2222-3333-4444-555555555555' },
+        { key: 'credential_env', label: 'Token environment variable', required: true, def: 'PEAWORK_SESSION_TOKEN', placeholder: 'PEAWORK_SESSION_TOKEN' },
+        { key: 'salary_expense_account_id', label: 'Salary expense account', type: 'select', asNumber: true, optionsFrom: { ...ACCOUNT_SRC } },
+        { key: 'statutory_payable_account_id', label: 'Statutory payable account', type: 'select', asNumber: true, optionsFrom: { ...ACCOUNT_SRC } },
+        { key: 'employer_statutory_expense_account_id', label: 'Employer statutory expense account', type: 'select', asNumber: true, optionsFrom: { ...ACCOUNT_SRC } },
+        { key: 'employer_statutory_payable_account_id', label: 'Employer statutory payable account', type: 'select', asNumber: true, optionsFrom: { ...ACCOUNT_SRC } },
+        { key: 'salary_clearing_account_id', label: 'Salary clearing account', type: 'select', asNumber: true, optionsFrom: { ...ACCOUNT_SRC } },
+        { key: 'account_mappings', label: 'Extra label → account mapping (JSON)', type: 'textarea', def: '{}' },
+      ], transform: payload => {
+        try { return { account_mappings: JSON.parse(String(payload.account_mappings || '{}')) }; }
+        catch { throw new Error('Account mappings must be valid JSON'); }
+      } },
+      actions: [{ label: 'Test connection', path: () => '/integrations/peawork/connections/test', spec: { title: 'Test PeaWork connection', fields: [] }, permission: 'integration:operate' }],
+      writePermission: 'integration:operate',
+      note: 'The HRMS token is read from the named environment variable on the API server; it is never stored in the database.' },
+    { id: 'pw-pull', title: 'Pull payroll run', post: { label: 'Pull and post', path: '/integrations/peawork/payroll-runs/pull' },
+      spec: { title: 'Pull finalized payroll run', fields: [
+        { key: 'run_id', label: 'PeaWork run ID', required: true, def: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' },
+        { key: 'posting_date', label: 'Posting date (optional)', type: 'date', def: '' },
+      ] }, writePermissions: ['integration:operate', 'finance:post'],
+      note: 'Requires both integration:operate and finance:post. Only finalized or paid runs with a balanced accounting export are posted.' },
+    { id: 'pw-import', title: 'Import payroll dump', post: { label: 'Import and post', path: '/integrations/peawork/payroll-runs/import' },
+      spec: { title: 'Import PeaWork accounting dump', fields: [
+        { key: 'run_json', label: 'Run metadata JSON', type: 'textarea', required: true, def: '{"id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","name":"November payroll","status":"finalized","currency":"INR","finalized_at":"2026-11-30T10:00:00","pay_date":"2026-11-30"}' },
+        { key: 'export_json', label: 'Accounting export JSON', type: 'textarea', required: true, def: '{"run_id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","currency":"INR","balanced":true,"entries":[]}' },
+        { key: 'posting_date', label: 'Posting date (optional)', type: 'date', def: '' },
+      ], transform: payload => {
+        try {
+          return { run: JSON.parse(String(payload.run_json)), export: JSON.parse(String(payload.export_json)) };
+        } catch { throw new Error('Run metadata and accounting export must be valid JSON'); }
+      } }, writePermissions: ['integration:operate', 'finance:post'],
+      note: 'Offline path for air-gapped or API-restricted installs. It applies the same validation, mapping and replay controls as the API pull.' },
+    { id: 'pw-runs', title: 'Payroll bridges', getPath: '/integrations/peawork/payroll-runs', empty: 'No payroll runs have been bridged yet.',
+      actions: [{ label: 'Download JSON dump', path: id => `/integrations/peawork/payroll-runs/${id}/export?company_id=${CID()}`, method: 'GET', download: 'peawork-payroll-run.json', permission: 'data:view' }],
+      note: 'Select a run, then download its validated payload and journal reference for audit or offline transfer.' },
+  ]},
   { id: 'platform', label: 'Platform', icon: '▦', pages: [
     { id: 'notifications', title: 'Notifications', getPath: '/notifications', post: { label: 'Create notification', path: '/notifications', body: '{}' }, spec: { title: 'New notification', query: true, fields: [
       { key: 'user_id', label: 'User ID (optional)', type: 'number', min: 1 },
@@ -880,7 +923,7 @@ function Login({ onLogin }: { onLogin: () => void }) {
       onLogin();
     } catch (err) { setError(err instanceof Error ? err.message : 'Sign-in failed'); } finally { setBusy(false); }
   };
-  return (<div className="loginWrap"><div className="loginArt"><p className="eyebrow">PEAOPS ERP</p><h1>Run your whole<br/>business from one<br/><em>clean cockpit.</em></h1><p>Finance • Sales • Procurement • Inventory • Projects • Manufacturing — on your own Linux server, Apache-2.0.</p><ul><li>✓ Multi-company, RBAC, maker-checker approvals</li><li>✓ Postgres, Docker, SSO-ready, audit trail</li><li>✓ 147 automated tests</li></ul></div>
+  return (<div className="loginWrap"><div className="loginArt"><p className="eyebrow">PEAOPS ERP</p><h1>Run your whole<br/>business from one<br/><em>clean cockpit.</em></h1><p>Finance • Sales • Procurement • Inventory • Projects • Manufacturing — on your own Linux server, Apache-2.0.</p><ul><li>✓ Multi-company, RBAC, maker-checker approvals</li><li>✓ Postgres, Docker, SSO-ready, audit trail</li><li>✓ 153 automated tests</li></ul></div>
     <form className="loginCard" onSubmit={submit}><p className="eyebrow">SIGN IN</p><h2>Welcome back</h2>{error && <ErrorNote e={error} />}
       <Field label="Company ID" value={companyId} onChange={setCompanyId} required type="number" />
       <Field label="Username" value={username} onChange={setUsername} required placeholder="admin" />

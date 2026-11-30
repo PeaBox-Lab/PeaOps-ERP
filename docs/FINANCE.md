@@ -62,6 +62,10 @@ Assets can be linked to fixed-asset, accumulated-depreciation and depreciation-e
 
 Draft notes can be created against an optional source invoice, posted using posting-profile accounts, and reversed. `POST /api/v1/finance/journals/{id}/reverse` and `POST /api/v1/finance/invoices/{id}/reverse` provide the same controlled lifecycle for journals and invoice GL postings. Reversing an already reversed entry is rejected.
 
+## PeaWork payroll bridge
+
+Finalized payroll can be brought into the GL from PeaWork-HRMS without duplicating HR data in PeaOps. Configure `Integrations → PeaWork connection`, then pull a run or import an offline accounting-export dump. The bridge validates finality, currency, balance and account ownership before posting one source-keyed journal per finalized run. See `docs/INTEGRATION.md` for the full contract and replay policy.
+
 ## Permissions and tenancy
 
 All finance write endpoints require `finance:post` at both the route-policy and dependency layer. Read endpoints require `data:view`. Every path-ID lookup and request body company is tenant-checked; cross-company access is reserved for `super_admin:*`.

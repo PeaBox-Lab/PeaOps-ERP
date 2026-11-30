@@ -51,3 +51,9 @@ The existing **Finance → Fixed assets** page now links GL accounts and support
 7. Review **Budget variance** and **Cash flow**, then export evidence.
 
 All generated journals respect closed periods. If a period is closed, the action is rejected with the period code instead of posting silently.
+
+## PeaWork payroll integration
+
+Use **Integrations → PeaWork connection** to map a PeaOps company to a PeaWork organisation and its GL accounts. An integration operator can save and test the connection; a user who also holds `finance:post` can pull a finalized run or import an offline JSON dump from **Integrations → Pull payroll run** / **Import payroll dump**.
+
+The bridge posts one journal per finalized run and records the source run, integration event and JSON payload. Re-running the same run returns the original journal instead of duplicating it. Use **Payroll bridges → Download JSON dump** to retain the validated payload for audit. Payroll calculations, payslips and statutory filings stay in PeaWork.

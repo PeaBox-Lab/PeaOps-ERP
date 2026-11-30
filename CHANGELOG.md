@@ -1,6 +1,16 @@
 
 # Changelog
 
+## Unreleased — PeaWork integration bridge
+### Added
+- PeaWork HRMS connection configuration that maps one company to one HRMS organisation, stores only a token environment-variable name, and validates the HRMS bearer session.
+- Payroll accounting-export pull and offline JSON dump import into one source-keyed GL journal per finalized run, with explicit account-label mapping, currency/finality/balance checks, period guards, integration events, document links and JSON dump export.
+- Guided **Integrations** navigation group for connection setup, connection test, payroll pull/import, bridged runs and downloadable audit dumps.
+- Alembic revision `20261202_0010` and six backend acceptance tests for mapping, replay, API pull, permissions, tenancy, currency, unmapped labels, closed periods and rule validation.
+
+### Changed
+- Backend suite expanded from 147 to 153 passing tests; Playwright list now includes eight smoke tests.
+
 ## Unreleased — Phase 1 finance core
 ### Added
 - `finance:post`-guarded finance API: currency/rate masters, FX revaluation, budgets and variance, direct/indirect cash flow, subledger-to-GL sync, bank statement import/auto-match/summary, credit/debit notes, journal/invoice reversals and fixed-asset capitalisation/depreciation/disposal.

@@ -63,3 +63,11 @@ test('finance core pages are reachable', async ({ page }) => {
   await page.goto(`${BASE}/#/finance-core/fc-notes`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('h1:has-text("Credit & debit notes")')).toBeVisible();
 });
+
+test('PeaWork integration pages are reachable', async ({ page }) => {
+  await page.goto(`${BASE}/#/integrate/pw-connection`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('h1:has-text("PeaWork connection")')).toBeVisible();
+  await expect(page.locator('button:has-text("Save connection")')).toBeVisible();
+  await page.goto(`${BASE}/#/integrate/pw-runs`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('h1:has-text("Payroll bridges")')).toBeVisible();
+});

@@ -47,3 +47,12 @@ Use `/docs` for exact request schemas.
 1. `PATCH /api/v1/finance/fixed-assets/{id}` to link GL accounts.
 2. `POST .../capitalize`, `.../depreciate` and `.../dispose` in lifecycle order.
 3. `POST /api/v1/finance/credit-debit-notes`, then `.../{id}/post` and `.../{id}/reverse` as needed.
+
+## PeaWork payroll bridge
+
+1. Put a dedicated PeaWork service user's bearer token in `PEAWORK_SESSION_TOKEN` on the PeaOps API host.
+2. `POST /api/v1/integrations/peawork/connections` with `company_id`, `base_url`, `organization_id`, `credential_env` and the five GL account IDs.
+3. `POST /api/v1/integrations/peawork/connections/test` to verify API access.
+4. `POST /api/v1/integrations/peawork/payroll-runs/pull` with `{ "company_id": 1, "run_id": "<finalized-run-uuid>" }`, or `POST .../payroll-runs/import` with `{ "company_id": 1, "run": {...}, "export": {...} }` for an offline dump.
+5. `GET /api/v1/integrations/peawork/payroll-runs?company_id=1` to inspect the bridge, then `GET .../payroll-runs/{run_id}/export?company_id=1` to download the validated JSON payload.
+6. Repeat the pull/import safely: the same finalized revision replays the original journal instead of posting twice.
