@@ -61,14 +61,20 @@ Details: `deployment/desktop/README.md`.
 
 ## Local UI development
 
-With the Docker stack up (or just the demo proxy), run the Vite dev server:
+Run the backend on `:8000` (`./start-local.sh` starts it with Vite), then start the dev server:
 
 ```bash
-docker compose -f deployment/server/docker-compose.production.yml -f deployment/server/docker-compose.local.yml up -d demo
 cd frontend && npm run dev
 ```
 
-UI: http://localhost:5173 · `/api` and `/metrics` are proxied to the local stack. After changing `vite.config.ts`, restart the dev server.
+UI: http://localhost:5173 · `/api` and `/metrics` are proxied to `http://127.0.0.1:8000` by default. If you use the Docker demo proxy instead, start it and point Vite at it:
+
+```bash
+docker compose -f deployment/server/docker-compose.production.yml -f deployment/server/docker-compose.local.yml up -d demo
+cd frontend && VITE_API_PROXY=http://127.0.0.1:8090 npm run dev
+```
+
+For the production proxy on `:8080`, use `VITE_API_PROXY=http://127.0.0.1:8080`. A `502 Bad Gateway` on sign-in means the proxy target is not running; restart the dev server after changing this value.
 
 **Invoices:** download a PDF or send by email from the Invoices page → Action tab. If SMTP isn't configured, the app returns a `mailto:` link instead of failing silently.
 

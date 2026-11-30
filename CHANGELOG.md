@@ -16,6 +16,7 @@
 - GRN inventory postings, real report execution, journal account ownership and bulk-import error reporting.
 - React hook crash, unauthenticated downloads, silent token refresh, logout revocation, API contract mismatches, company switching, global search navigation and RBAC-aware responsive navigation.
 - Linux/Windows installer env/preflight/cert issues, CI E2E port/secrets/seed, Bandit path, release gates and stale documentation.
+- Vite dev proxy now defaults to the local backend on `:8000` and accepts `VITE_API_PROXY`, removing 502 sign-in errors when the Docker proxy is not running.
 
 ### Changed
 - Frontend dependencies pinned with a lockfile and `npm ci`; backend test suite expanded to 134 passing tests.
