@@ -1,6 +1,24 @@
 
 # Changelog
 
+## Unreleased — Phase 1 finance core
+### Added
+- `finance:post`-guarded finance API: currency/rate masters, FX revaluation, budgets and variance, direct/indirect cash flow, subledger-to-GL sync, bank statement import/auto-match/summary, credit/debit notes, journal/invoice reversals and fixed-asset capitalisation/depreciation/disposal.
+- Source-linked GL journals with `DocumentLink` protection, a database-level unique source key, reversal metadata and closed-period enforcement on every generated posting.
+- Guided **Finance core** navigation group and finance-aware fixed-asset row actions in the web UI; action bodies and exact action permissions are now honored.
+- Alembic revision `20261201_0009` with reversible SQLite/PostgreSQL-safe DDL and 13 finance acceptance tests.
+
+### Fixed
+- Trial balance, income statement and balance sheet now include historically posted entries that were later reversed, so reversals net to zero.
+- Foreign-currency invoices and payments post `base_amount` to the GL at the captured rate; `exchange_rate` and `base_amount` are exposed by the API.
+- Budget variance nets journal movement before taking the magnitude, so reversals no longer double-count actuals.
+- GRN subledger sync uses received quantity rather than ordered quantity; fixed-asset disposal accounts for impairment.
+- Cash-flow queries no longer produce ambiguous joins; date filters apply to both direct and indirect views.
+- Optional account selectors in guided forms stay optional, and domain wildcards such as `finance:*` satisfy exact action checks as they do in the backend.
+
+### Changed
+- Backend suite expanded from 134 to 147 passing tests; page-level write checks now require the exact configured permission.
+
 ## Unreleased — market-aligned SME ERP revamp
 ### Added
 - Market-gap audit, consolidated roadmap and release gate in `docs/audit/MARKET_GAP_AND_REVAMP_ROADMAP.md`.

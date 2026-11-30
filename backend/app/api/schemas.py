@@ -60,6 +60,7 @@ class InvoiceCreate(BaseModel):
     invoice_date: date
     due_date: date
     currency: str = Field(default="INR", min_length=3, max_length=3)
+    exchange_rate: Decimal = Field(default=Decimal("1"), gt=0)
     description: str = ""
     lines: list[InvoiceLineIn] = Field(min_length=1)
     @model_validator(mode="after")
@@ -75,6 +76,7 @@ class PaymentCreate(BaseModel):
     reference: str
     payment_date: date
     amount: Decimal = Field(gt=0)
+    exchange_rate: Decimal = Field(default=Decimal("1"), gt=0)
 class AllocationCreate(BaseModel):
     invoice_id: int
     amount: Decimal = Field(gt=0)

@@ -24,7 +24,7 @@ export type FormSpec = {
   transform?: (payload: Record<string, unknown>) => Record<string, unknown>;
   /** Some backend endpoints take query parameters instead of a JSON body. */
   query?: boolean;
-  method?: 'POST' | 'PUT';
+  method?: 'POST' | 'PUT' | 'PATCH';
 };
 
 const num = (v: string) => Number(v || 0);
@@ -88,7 +88,7 @@ export default function SpecForm({ spec, resolvePath, recordId, onDone }: { spec
   useEffect(() => {
     const patch: Record<string, string> = {};
     for (const f of spec.fields) {
-      if (f.optionsFrom && !values[f.key]) {
+      if (f.required && f.optionsFrom && !values[f.key]) {
         const first = remote[f.key]?.[0];
         if (first) patch[f.key] = first[0];
       }
@@ -170,7 +170,12 @@ export default function SpecForm({ spec, resolvePath, recordId, onDone }: { spec
       <div className="formGrid">
         {spec.fields.map(f => {
           const opts = f.options ?? remote[f.key];
-          if (f.type === 'select' || f.optionsFrom) return <Select key={f.key} label={f.label} value={values[f.key]} onChange={v => set(f.key, v)} options={opts ?? []} />;
+          if (f.type === 'select' || f.optionsFrom) {
+            const choices: Array<[string, string]> = f.optionsFrom && !f.required
+              ? [['', f.placeholder ?? '— Use default —'], ...(opts ?? [])]
+              : (opts ?? []);
+            return <Select key={f.key} label={f.label} value={values[f.key]} onChange={v => set(f.key, v)} options={choices} />;
+          }
           if (f.type === 'textarea') return <label key={f.key} className="field wide"><span>{f.label}</span><textarea className="jsonArea small" rows={3} value={values[f.key]} onChange={e => set(f.key, e.target.value)} /></label>;
           if (f.type === 'checkbox') return <label key={f.key} className="checkField"><input type="checkbox" checked={values[f.key] === 'true'} onChange={e => set(f.key, String(e.target.checked))} /><span>{f.label}</span></label>;
           return <Field key={f.key} label={f.label} type={f.type ?? 'text'} value={values[f.key]} onChange={v => set(f.key, v)} required={f.required} placeholder={f.placeholder} min={f.min} max={f.max} step={f.step} />;

@@ -25,8 +25,10 @@
 ./backend/alembic/versions/20261119_0006_e_invoice_fields.py
 ./backend/alembic/versions/20261119_0007_sso.py
 ./backend/alembic/versions/20261130_0008_hr_payroll.py
+./backend/alembic/versions/20261201_0009_finance_core.py
 ./backend/app/__init__.py
 ./backend/app/api/__init__.py
+./backend/app/api/finance_routes.py
 ./backend/app/api/hr_routes.py
 ./backend/app/api/routes.py
 ./backend/app/api/schemas.py
@@ -67,6 +69,7 @@
 ./backend/tests/test_accounting_rules.py
 ./backend/tests/test_e2e_flow.py
 ./backend/tests/test_e2e_pilot.py
+./backend/tests/test_finance_core.py
 ./backend/tests/test_finance_rules.py
 ./backend/tests/test_hardening_flows.py
 ./backend/tests/test_hardening_rules.py

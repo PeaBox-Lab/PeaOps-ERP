@@ -118,20 +118,20 @@ Status legend: **Done** (this revamp), **In progress** (this revamp), **Next**, 
 | Shared `api()` in search/company switcher/provisioning; logout revocation; SSO login button | Frontend | Done | No direct `fetch('/api/...')` remains in UI components except auth helpers |
 | Search results open target records; row actions use selected ID; SMS? (no) via row click | Frontend | Done | Search result click sets action target |
 | PWA shell, manifest, icon, service worker registration | Frontend | Done | Manifest and SW served; install prompt available in production build |
-| MFA, path-ID tenancy, SSO, token lifecycle, provisioning, work order | Backend | Done | 134 tests pass, including tenant/SSO/MFA/provisioning probes |
+| MFA, path-ID tenancy, SSO, token lifecycle, provisioning, work order | Backend | Done | 147 tests pass, including tenant/SSO/MFA/provisioning probes |
 | GST payload consistency, XML/PDF escaping | Backend | Done | Escaping tests pass; payload uses seller/HSN/POS |
 | Installer env/preflight/cert/executable-bit, CI ports/secrets/Bandit/release gates | Deployment | Done (this pass) | `sh -n`, PowerShell parse, `docker compose config -q`, repository check and CI config updated; clean-VM dry run still advised |
 | Hidden desktop launcher with health wait, uninstall, Linux stop, docs | Deployment | Done (this pass) | Windows VBS still hides console; launcher docs in README and `deployment/desktop/README.md` |
 
-### Phase 1 — Complete the SME finance core (next 2–4 weeks)
+### Phase 1 — Complete the SME finance core (Done)
 
-1. **Subledger → GL automation:** invoice posting, payment allocation, GRN, fixed-asset depreciation and inventory valuation create balanced journals using posting profiles. Add reversal entries and period-close lock enforcement on all generated entries.
-2. **Bank reconciliation workbench:** import statement lines, match by amount/date/reference, split allocations, unreconciled ageing.
-3. **Budgets and cash flow:** department/cost-centre budgets with variance alerts; indirect and direct cash-flow statement.
-4. **Multi-currency:** currency master and rates, invoice/payment currency, FX gain/loss posting, revaluation at period end.
-5. **Fixed assets:** capitalization, depreciation schedules, disposal, impairment and GL linkage.
-6. **Credit/debit notes and refunds:** document lifecycle with reversals and audit trail.
-7. **Acceptance:** trial balance equals subledger totals in an automated end-to-end scenario; closed-period posting rejected for every generated entry.
+1. **Done — Subledger → GL automation:** invoices, payments and posted GRNs create balanced, source-linked journals using posting profiles. Generated entries are idempotent, period-guarded and reversible.
+2. **Done — Bank reconciliation workbench:** import statement lines, match by amount/date/reference, optionally post unmatched lines to a clearing account, and review variance/unmatched ageing.
+3. **Done — Budgets and cash flow:** account/period budgets with cost-centre labels and reversal-safe variance alerts; direct and indirect cash-flow views.
+4. **Done — Multi-currency:** currency/rate masters, captured `exchange_rate` on invoices and payments, and once-per-invoice/date FX gain/loss revaluation.
+5. **Done — Fixed assets:** GL linkage, capitalisation, straight-line depreciation and disposal with gain/loss posting; impairment field retained for manual adjustment.
+6. **Done — Credit/debit notes and reversals:** draft → posted → reversed lifecycle with audit events, plus journal and invoice GL reversals.
+7. **Done — Acceptance:** 147 backend tests pass (13 finance-core tests); Alembic `20261201_0009` upgrade/downgrade/upgrade smoke passes; `tsc --noEmit` and production build pass. Trial-balance equality, closed-period rejection, base-currency GL posting, reversal cancellation in reports and tenant isolation are covered automatically.
 
 ### Phase 2 — Fill the SME module gaps (next 4–8 weeks)
 
@@ -194,7 +194,7 @@ Installers now source a single canonical `.env.production`, generate superadmin 
 
 Do not label this build “GA” until all of the following are true:
 
-1. `python -m pytest -q` passes: 134 tests in the current tree, including the revamp regression tests.
+1. `python -m pytest -q` passes: 147 tests in the current tree, including the revamp and finance-core regression tests.
 2. `npx tsc --noEmit` and `npm run build` pass with pinned dependencies.
 3. Playwright smoke passes against the seeded demo stack, including protected PDF download.
 4. k6 smoke and write-path load tests meet published thresholds.

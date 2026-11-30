@@ -53,3 +53,13 @@ test('HR and payroll pages are reachable', async ({ page }) => {
   await page.goto(`${BASE}/#/hr/hr-time-entries`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('h1:has-text("Project timesheets")')).toBeVisible();
 });
+
+test('finance core pages are reachable', async ({ page }) => {
+  await page.goto(`${BASE}/#/finance-core/fc-budgets`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('h1:has-text("Budgets")')).toBeVisible();
+  await expect(page.locator('button:has-text("Create budget")')).toBeVisible();
+  await page.goto(`${BASE}/#/finance-core/fc-cash-flow`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('h1:has-text("Cash flow")')).toBeVisible();
+  await page.goto(`${BASE}/#/finance-core/fc-notes`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('h1:has-text("Credit & debit notes")')).toBeVisible();
+});

@@ -14,7 +14,7 @@ import { CompanySwitcher } from './components/CompanySwitcher';
 const CID = () => loadSession()?.companyId ?? 1;
 
 /* ---------- generic endpoint page ---------- */
-type Action = { label: string; path: (v: string) => string; body?: string; method?: 'POST' | 'GET'; spec?: FormSpec; download?: string; query?: boolean; permission?: string };
+type Action = { label: string; path: (v: string) => string; body?: string; method?: 'POST' | 'GET' | 'PATCH'; spec?: FormSpec; download?: string; query?: boolean; permission?: string };
 type PageCfg = {
   id: string; title: string; getPath?: string; empty?: string;
   post?: { label: string; path: string | ((values: Record<string, string>) => string); body?: string };
@@ -31,7 +31,7 @@ function EntityPage({ page, record }: { page: PageCfg; record?: string }) {
   const [actionValue, setActionValue] = useState(record ?? '1'); const [actionIdx, setActionIdx] = useState(0);
   const [tab, setTab] = useState<'view' | 'create' | 'actions'>('view');
   const session = loadSession();
-  const writable = page.writePermission ? hasPermission(session, page.writePermission) : canWrite(session);
+  const writable = page.writePermission ? hasExactPermission(session, page.writePermission) : canWrite(session);
   const actions = (page.actions ?? []).filter(a => !a.permission || hasExactPermission(session, a.permission));
   const actionIndex = Math.min(actionIdx, Math.max(0, actions.length - 1));
   const action = actions[actionIndex];
@@ -60,7 +60,8 @@ function EntityPage({ page, record }: { page: PageCfg; record?: string }) {
         setMsg('Document opened');
         return;
       }
-      const r = await api(a.path(actionValue), { method: a.method ?? 'POST', body: a.method === 'GET' ? undefined : '{}' });
+      const method = a.method ?? 'POST';
+      const r = await api(a.path(actionValue), { method, body: method === 'GET' ? undefined : (a.body ?? '{}') });
       if (r && typeof r === 'object' && typeof (r as Record<string, unknown>).mailto === 'string') {
         const mailto = String((r as Record<string, unknown>).mailto);
         setMsg('SMTP not configured — opening your mail client…');
@@ -119,6 +120,8 @@ const ASSET_SRC = { path: () => `/maintenance-assets?company_id=${CID()}`, value
 const ITEM_SRC = { path: () => `/items?company_id=${CID()}`, value: 'id', label: 'sku' };
 const WAREHOUSE_SRC = { path: () => `/warehouses?company_id=${CID()}`, value: 'id', label: 'name' };
 const BANK_SRC = { path: () => `/bank-accounts?company_id=${CID()}`, value: 'id', label: 'name' };
+const ACCOUNT_SRC = { path: () => `/accounts?company_id=${CID()}`, value: 'id', label: 'name' };
+const INVOICE_SRC = { path: () => `/invoices?company_id=${CID()}&invoice_type=ar`, value: 'id', label: 'number' };
 const DEPARTMENT_SRC = { path: () => `/hr/departments?company_id=${CID()}`, value: 'id', label: 'code' };
 const DESIGNATION_SRC = { path: () => `/hr/designations?company_id=${CID()}`, value: 'id', label: 'code' };
 const EMPLOYEE_SRC = { path: () => `/hr/employees?company_id=${CID()}`, value: 'id', label: 'employee_code' };
@@ -204,9 +207,107 @@ const M: ModuleCfg[] = [
       { key: 'cost', label: 'Cost', type: 'number', required: true, def: '85000', step: 'any' },
       { key: 'salvage_value', label: 'Salvage value', type: 'number', def: '5000', step: 'any' },
       { key: 'useful_life_months', label: 'Useful life (months)', type: 'number', def: '36', min: 1 },
-    ] }, actions: [{ label: 'Post monthly depreciation', path: id => `/fixed-assets/${id}/depreciate`, body: '{}', query: true, spec: { title: 'Post depreciation', query: true, fields: [
+    ] }, actions: [{ label: 'Link GL accounts', path: id => `/finance/fixed-assets/${id}`, method: 'PATCH', permission: 'finance:post', spec: { title: 'Set fixed-asset GL accounts', method: 'PATCH', fields: [
+      { key: 'asset_account_id', label: 'Asset account', type: 'select', asNumber: true, optionsFrom: { ...ACCOUNT_SRC } },
+      { key: 'accumulated_depreciation_account_id', label: 'Accumulated depreciation account', type: 'select', asNumber: true, optionsFrom: { ...ACCOUNT_SRC } },
+      { key: 'depreciation_expense_account_id', label: 'Depreciation expense account', type: 'select', asNumber: true, optionsFrom: { ...ACCOUNT_SRC } },
+      { key: 'impairment_loss', label: 'Impairment loss', type: 'number', def: '0', step: 'any' },
+    ] } },
+    { label: 'Capitalise asset', path: id => `/finance/fixed-assets/${id}/capitalize`, permission: 'finance:post', spec: { title: 'Capitalise fixed asset', fields: [
+      { key: 'asset_account_id', label: 'Asset account (optional)', type: 'select', asNumber: true, optionsFrom: { ...ACCOUNT_SRC } },
+      { key: 'payable_account_id', label: 'Payable account (optional)', type: 'select', asNumber: true, optionsFrom: { ...ACCOUNT_SRC } },
+    ] } },
+    { label: 'Post depreciation', path: id => `/finance/fixed-assets/${id}/depreciate`, permission: 'finance:post', spec: { title: 'Post depreciation', fields: [
       { key: 'months', label: 'Months', type: 'number', required: true, def: '1', min: 1 },
+      { key: 'depreciation_date', label: 'Posting date', type: 'date', required: true, def: today() },
+    ] } },
+    { label: 'Dispose asset', path: id => `/finance/fixed-assets/${id}/dispose`, permission: 'finance:post', spec: { title: 'Dispose fixed asset', fields: [
+      { key: 'disposal_date', label: 'Disposal date', type: 'date', required: true, def: today() },
+      { key: 'proceeds', label: 'Proceeds', type: 'number', def: '0', step: 'any' },
+      { key: 'bank_account_id', label: 'Deposit bank account (optional)', type: 'select', asNumber: true, optionsFrom: { ...BANK_SRC } },
     ] } }] },
+  ]},
+  { id: 'finance-core', label: 'Finance core', icon: '◇', pages: [
+    { id: 'fc-currencies', title: 'Currencies', getPath: '/finance/currencies', post: { label: 'Add currency', path: '/finance/currencies' }, spec: { title: 'Add a company currency', fields: [
+      { key: 'code', label: 'ISO code', required: true, def: 'USD', placeholder: 'USD', max: 3 },
+      { key: 'name', label: 'Currency name', required: true, def: 'US Dollar' },
+      { key: 'symbol', label: 'Symbol', def: '$' },
+      { key: 'decimal_places', label: 'Decimal places', type: 'number', def: '2', min: 0, max: 6 },
+    ] }, writePermission: 'finance:post', empty: 'No additional currencies yet.' },
+    { id: 'fc-rates', title: 'Exchange rates', getPath: '/finance/exchange-rates', post: { label: 'Save exchange rate', path: '/finance/exchange-rates' }, spec: { title: 'Exchange rate', fields: [
+      { key: 'from_currency', label: 'From currency', required: true, def: 'USD', max: 3 },
+      { key: 'to_currency', label: 'To currency', required: true, def: 'INR', max: 3 },
+      { key: 'rate', label: 'Rate', type: 'number', required: true, def: '83.5', step: 'any', min: 0 },
+      { key: 'effective_date', label: 'Effective from', type: 'date', required: true, def: today() },
+      { key: 'source', label: 'Source', def: 'manual', placeholder: 'manual / bank / RBI' },
+    ] }, writePermission: 'finance:post', note: 'The latest effective rate at or before the posting date is used for revaluation.' },
+    { id: 'fc-fx', title: 'FX revaluation', getPath: '/finance/exchange-rates', post: { label: 'Run revaluation', path: '/finance/fx-revalue' }, spec: { title: 'Revalue open foreign-currency balances', fields: [
+      { key: 'as_of', label: 'Revaluation date', type: 'date', required: true, def: today() },
+      { key: 'base_currency', label: 'Base currency (optional)', def: '', placeholder: 'Defaults to company base currency', max: 3 },
+      { key: 'fx_gain_account_id', label: 'FX gain account (optional)', type: 'select', asNumber: true, optionsFrom: { ...ACCOUNT_SRC }, placeholder: '— Use posting profile —' },
+      { key: 'fx_loss_account_id', label: 'FX loss account (optional)', type: 'select', asNumber: true, optionsFrom: { ...ACCOUNT_SRC }, placeholder: '— Use posting profile —' },
+    ] }, writePermission: 'finance:post', note: 'Posts the difference between captured and current rates once per invoice and date.' },
+    { id: 'fc-budgets', title: 'Budgets', getPath: '/finance/budgets', post: { label: 'Create budget', path: '/finance/budgets' }, spec: { title: 'New budget', fields: [
+      { key: 'name', label: 'Budget name', required: true, def: 'Marketing FY26' },
+      { key: 'account_id', label: 'Account', type: 'select', required: true, asNumber: true, optionsFrom: { ...ACCOUNT_SRC } },
+      { key: 'cost_center', label: 'Cost centre', def: '' },
+      { key: 'period_start', label: 'Start date', type: 'date', required: true, def: today() },
+      { key: 'period_end', label: 'End date', type: 'date', required: true, def: '2026-12-31' },
+      { key: 'amount', label: 'Budget amount', type: 'number', required: true, def: '100000', step: 'any' },
+      { key: 'alert_threshold', label: 'Alert at %', type: 'number', def: '80', min: 1, max: 200 },
+    ] }, writePermission: 'finance:post', note: 'Cost centre is a grouping label; variance is calculated per account and period.' },
+    { id: 'fc-variance', title: 'Budget variance', getPath: '/finance/budgets/variance', empty: 'No budgets configured yet.', note: 'Actuals are net posted journals in the budget period; reversals cancel their originals.' },
+    { id: 'fc-sync', title: 'Subledger → GL sync', getPath: '/trial-balance', post: { label: 'Post unposted documents', path: '/finance/subledger/sync' }, spec: { title: 'Post subledger documents to the general ledger', fields: [
+      { key: 'as_of', label: 'Include documents up to', type: 'date', required: true, def: today() },
+      { key: 'include_invoices', label: 'Include AR/AP invoices', type: 'checkbox', def: 'true' },
+      { key: 'include_payments', label: 'Include receipts and payments', type: 'checkbox', def: 'true' },
+      { key: 'include_grns', label: 'Include posted goods receipts', type: 'checkbox', def: 'true' },
+    ] }, writePermission: 'finance:post', note: 'Idempotent: each document posts at most one GL entry. Review trial balance after running.' },
+    { id: 'fc-statement-lines', title: 'Bank statement lines', getPath: '/finance/bank-statement-lines', post: { label: 'Import line', path: '/finance/bank-statement-lines' }, spec: { title: 'Import a bank statement line', fields: [
+      { key: 'bank_account_id', label: 'Bank account', type: 'select', required: true, asNumber: true, optionsFrom: { ...BANK_SRC } },
+      { key: 'reconciliation_id', label: 'Reconciliation ID (optional)', type: 'number', min: 1 },
+      { key: 'statement_date', label: 'Statement date', type: 'date', required: true, def: today() },
+      { key: 'description', label: 'Description', required: true, def: 'Customer receipt' },
+      { key: 'reference', label: 'Reference', def: '' },
+      { key: 'amount', label: 'Amount', type: 'number', required: true, def: '0', step: 'any' },
+      { key: 'direction', label: 'Direction', type: 'select', required: true, def: 'credit', options: [['credit', 'Credit (money in)'], ['debit', 'Debit (money out)']] },
+      { key: 'currency', label: 'Currency', def: 'INR', max: 3 },
+    ] }, writePermission: 'finance:post' },
+    { id: 'fc-recon-workbench', title: 'Bank reconciliation workbench', getPath: '/bank-reconciliations', writePermission: 'finance:post', actions: [
+      { label: 'Auto-match and post unmatched', path: id => `/finance/bank-reconciliations/${id}/auto-match`, permission: 'finance:post', spec: { title: 'Match statement lines to posted bank entries', fields: [
+        { key: 'tolerance_days', label: 'Date tolerance (days)', type: 'number', def: '3', min: 0, max: 90 },
+        { key: 'auto_post_unmatched', label: 'Post unmatched lines to clearing account', type: 'checkbox', def: 'false' },
+        { key: 'clearing_account_id', label: 'Clearing account (optional)', type: 'select', asNumber: true, optionsFrom: { ...ACCOUNT_SRC }, placeholder: '— Use posting profile —' },
+      ] } },
+      { label: 'Reconciliation summary', path: id => `/finance/bank-reconciliations/${id}/summary`, method: 'GET', permission: 'data:view' },
+    ], note: 'Select a reconciliation row to match by amount, date and reference. Unmatched lines can be posted to a clearing account.' },
+    { id: 'fc-notes', title: 'Credit & debit notes', getPath: '/finance/credit-debit-notes', post: { label: 'Create note', path: '/finance/credit-debit-notes' }, spec: { title: 'New credit / debit note', fields: [
+      { key: 'note_type', label: 'Note type', type: 'select', required: true, def: 'credit', options: [['credit', 'Credit note'], ['debit', 'Debit note']] },
+      { key: 'source_invoice_id', label: 'Source invoice (optional)', type: 'select', asNumber: true, optionsFrom: { ...INVOICE_SRC }, placeholder: '— No source invoice —' },
+      { key: 'number', label: 'Note number (optional)', def: '', placeholder: 'Generated when blank' },
+      { key: 'note_date', label: 'Note date', type: 'date', required: true, def: today() },
+      { key: 'amount', label: 'Amount', type: 'number', required: true, def: '0', step: 'any', min: 0 },
+      { key: 'reason', label: 'Reason', type: 'textarea', def: '' },
+    ] }, writePermission: 'finance:post', actions: [
+      { label: 'Post note to GL', path: id => `/finance/credit-debit-notes/${id}/post`, permission: 'finance:post', spec: { title: 'Post note', fields: [
+        { key: 'ar_account_id', label: 'Receivable account (optional)', type: 'select', asNumber: true, optionsFrom: { ...ACCOUNT_SRC }, placeholder: '— Use posting profile —' },
+        { key: 'revenue_account_id', label: 'Revenue / returns account (optional)', type: 'select', asNumber: true, optionsFrom: { ...ACCOUNT_SRC }, placeholder: '— Use posting profile —' },
+      ] } },
+      { label: 'Reverse posted note', path: id => `/finance/credit-debit-notes/${id}/reverse`, permission: 'finance:post', spec: { title: 'Reverse note', fields: [
+        { key: 'reversal_date', label: 'Reversal date', type: 'date', required: true, def: today() },
+      ] } },
+    ] },
+    { id: 'fc-journal-reversals', title: 'Journal reversals', getPath: '/journal-entries', writePermission: 'finance:post', actions: [
+      { label: 'Reverse journal entry', path: id => `/finance/journals/${id}/reverse`, permission: 'finance:post', spec: { title: 'Reverse journal', fields: [
+        { key: 'reversal_date', label: 'Reversal date', type: 'date', required: true, def: today() },
+      ] } },
+    ], note: 'Select a posted journal. Reversals are themselves posted and linked to the original entry.' },
+    { id: 'fc-invoice-reversals', title: 'Invoice reversals', getPath: '/invoices?invoice_type=ar', writePermission: 'finance:post', actions: [
+      { label: 'Reverse invoice GL posting', path: id => `/finance/invoices/${id}/reverse`, permission: 'finance:post', spec: { title: 'Reverse invoice', fields: [
+        { key: 'reversal_date', label: 'Reversal date', type: 'date', required: true, def: today() },
+      ] } },
+    ], note: 'Requires the invoice to have been posted to the GL by subledger sync.' },
+    { id: 'fc-cash-flow', title: 'Cash flow', getPath: '/finance/cash-flow', empty: 'No posted cash movements yet.', note: 'Direct cash movement plus an indirect operating-profit and working-capital view.' },
   ]},
   { id: 'sales', label: 'Sales', icon: '◍', pages: [
     { id: 'parties', title: 'Customers & vendors', getPath: '/parties', form: 'party', post: { label: 'Create party', path: '/parties', body: '{}' }, empty: 'No parties yet.' },
@@ -642,7 +743,8 @@ const hasPermission = (session: Session | null, permission: string): boolean => 
 const hasExactPermission = (session: Session | null, permission: string): boolean => {
   if (!session) return false;
   const p = session.permissions ?? [];
-  return p.includes('admin:*') || p.includes('super_admin:*') || p.includes(permission);
+  return p.includes('admin:*') || p.includes('super_admin:*') || p.includes(permission)
+    || p.includes(permission.split(':')[0] + ':*');
 };
 const moduleReadPermission = (id: string) => id === 'reports' ? 'reports:view' : id === 'admin' ? 'admin:*' : 'data:view';
 const canWrite = (session: Session | null) => hasPermission(session, 'data:write');
@@ -778,7 +880,7 @@ function Login({ onLogin }: { onLogin: () => void }) {
       onLogin();
     } catch (err) { setError(err instanceof Error ? err.message : 'Sign-in failed'); } finally { setBusy(false); }
   };
-  return (<div className="loginWrap"><div className="loginArt"><p className="eyebrow">PEAOPS ERP</p><h1>Run your whole<br/>business from one<br/><em>clean cockpit.</em></h1><p>Finance • Sales • Procurement • Inventory • Projects • Manufacturing — on your own Linux server, Apache-2.0.</p><ul><li>✓ Multi-company, RBAC, maker-checker approvals</li><li>✓ Postgres, Docker, SSO-ready, audit trail</li><li>✓ 134 automated tests</li></ul></div>
+  return (<div className="loginWrap"><div className="loginArt"><p className="eyebrow">PEAOPS ERP</p><h1>Run your whole<br/>business from one<br/><em>clean cockpit.</em></h1><p>Finance • Sales • Procurement • Inventory • Projects • Manufacturing — on your own Linux server, Apache-2.0.</p><ul><li>✓ Multi-company, RBAC, maker-checker approvals</li><li>✓ Postgres, Docker, SSO-ready, audit trail</li><li>✓ 147 automated tests</li></ul></div>
     <form className="loginCard" onSubmit={submit}><p className="eyebrow">SIGN IN</p><h2>Welcome back</h2>{error && <ErrorNote e={error} />}
       <Field label="Company ID" value={companyId} onChange={setCompanyId} required type="number" />
       <Field label="Username" value={username} onChange={setUsername} required placeholder="admin" />

@@ -10,7 +10,8 @@ PeaOps is an Apache-2.0, GitHub-ready, on-prem/server-first ERP foundation for s
 - Path-ID tenant isolation, MFA/token/SSO hardening, safe GST XML/PDF, real report execution and GRN inventory postings.
 - Responsive UI fixes, protected downloads, PWA shell, role-aware navigation and guided HR forms.
 - Clean-VM installers, opt-in monitoring, load-test gates, backup/restore drills and a hidden-console desktop launcher.
-- 134 automated backend tests plus frontend type-check, production build and Playwright smoke coverage.
+- Phase 1 finance core: subledger-to-GL sync, bank reconciliation workbench, budgets/variance, cash flow, multi-currency and FX revaluation, fixed-asset GL lifecycle, credit/debit notes and reversible journals.
+- 147 automated backend tests plus frontend type-check and production build coverage.
 
 ## v0.8.2 highlights
 
@@ -86,3 +87,4 @@ For the production proxy on `:8080`, use `VITE_API_PROXY=http://127.0.0.1:8080`.
 - Production stack: `docs/operations/SERVER_DEPLOYMENT_GUIDE.md`
 - Backups/restore: `docs/operations/BACKUP_AND_RESTORE.md` · Monitoring: `docs/operations/MONITORING_AND_MAINTENANCE.md` · Load smoke: `docs/operations/LOAD_TESTING.md`
 - Roadmap: `docs/ROADMAP.md` · Feature catalog: `docs/FEATURE_CATALOG.md` · Advanced roadmap: `docs/ADVANCED_ROADMAP.md`
+- Finance reference and controller workflows: `docs/FINANCE.md` · `docs/guides/FINANCE_USER_GUIDE.md` · `docs/help/API_WORKFLOW_EXAMPLES.md`

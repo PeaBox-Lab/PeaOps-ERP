@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
-from sqlalchemy import String, Date, DateTime, ForeignKey, Numeric, Boolean, Text, UniqueConstraint
+from sqlalchemy import String, Date, DateTime, ForeignKey, Numeric, Boolean, Text, Index, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.db import Base
 from app.domain.rules import validate_journal, calculate_invoice, allocate_balance, ageing_bucket as resolve_ageing_bucket, issue_number
@@ -71,6 +71,9 @@ class Account(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
 class JournalEntry(Base):
     __tablename__ = "journal_entries"
+    # Generated postings are idempotent at the database level. Manual journals
+    # keep NULL source columns, which SQL treats as distinct in unique indexes.
+    __table_args__ = (Index("uq_journal_entries_source", "company_id", "source_type", "source_id", unique=True),)
     id: Mapped[int] = mapped_column(primary_key=True)
     company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
     reference: Mapped[str] = mapped_column(String(60), index=True)
@@ -79,6 +82,9 @@ class JournalEntry(Base):
     posting_date: Mapped[date] = mapped_column(Date, default=date.today, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     posted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    source_type: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
+    source_id: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    reversal_of_id: Mapped[int | None] = mapped_column(ForeignKey("journal_entries.id"), nullable=True)
     lines: Mapped[list[JournalLine]] = relationship(back_populates="entry", cascade="all, delete-orphan")
     def assert_balanced(self):
         validate_journal([(line.debit, line.credit) for line in self.lines])
@@ -175,9 +181,13 @@ class Invoice(Base):
     paid_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
     status: Mapped[str] = mapped_column(String(20), default=InvoiceStatus.DRAFT.value)
     description: Mapped[str] = mapped_column(String(240), default="")
+    exchange_rate: Mapped[Decimal] = mapped_column(Numeric(18, 6), default=Decimal("1"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     lines: Mapped[list[InvoiceLine]] = relationship(back_populates="invoice", cascade="all, delete-orphan")
     allocations: Mapped[list[PaymentAllocation]] = relationship(back_populates="invoice")
+    @property
+    def base_amount(self) -> Decimal:
+        return (Decimal(self.total_amount or 0) * Decimal(self.exchange_rate or 1)).quantize(Decimal("0.01"))
     @property
     def outstanding(self) -> Decimal:
         return max(Decimal(self.total_amount or 0) - Decimal(self.paid_amount or 0), MONEY_ZERO)
@@ -225,8 +235,12 @@ class Payment(Base):
     payment_date: Mapped[date] = mapped_column(Date, default=date.today)
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
     unallocated_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    exchange_rate: Mapped[Decimal] = mapped_column(Numeric(18, 6), default=Decimal("1"))
     status: Mapped[str] = mapped_column(String(20), default="posted")
     allocations: Mapped[list[PaymentAllocation]] = relationship(back_populates="payment", cascade="all, delete-orphan")
+    @property
+    def base_amount(self) -> Decimal:
+        return (Decimal(self.amount or 0) * Decimal(self.exchange_rate or 1)).quantize(Decimal("0.01"))
     def allocate(self, invoice: Invoice, amount: Decimal):
         amount = Decimal(amount)
         if amount > Decimal(self.unallocated_amount):
@@ -636,6 +650,14 @@ class PostingProfile(Base):
     inventory_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
     cogs_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
     expense_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
+    asset_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
+    accumulated_depreciation_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
+    depreciation_expense_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
+    sales_returns_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
+    clearing_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
+    fx_gain_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
+    fx_loss_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
+    bank_fee_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
 
 
 class SalesDelivery(Base):
@@ -841,6 +863,84 @@ class BankReconciliation(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class Currency(Base):
+    __tablename__ = "currencies"
+    __table_args__ = (UniqueConstraint("company_id", "code", name="uq_currency_company_code"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    code: Mapped[str] = mapped_column(String(3), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    symbol: Mapped[str] = mapped_column(String(10), default="")
+    decimal_places: Mapped[int] = mapped_column(default=2)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class ExchangeRate(Base):
+    __tablename__ = "exchange_rates"
+    __table_args__ = (UniqueConstraint("company_id", "from_currency", "to_currency", "effective_date", name="uq_exchange_rate_company_pair_date"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    from_currency: Mapped[str] = mapped_column(String(3), index=True)
+    to_currency: Mapped[str] = mapped_column(String(3), index=True)
+    rate: Mapped[Decimal] = mapped_column(Numeric(18, 6))
+    effective_date: Mapped[date] = mapped_column(Date, index=True)
+    source: Mapped[str] = mapped_column(String(80), default="manual")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Budget(Base):
+    __tablename__ = "budgets"
+    __table_args__ = (UniqueConstraint("company_id", "name", "account_id", "period_start", name="uq_budget_company_name_account_period"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), index=True)
+    cost_center: Mapped[str] = mapped_column(String(60), default="")
+    period_start: Mapped[date] = mapped_column(Date)
+    period_end: Mapped[date] = mapped_column(Date)
+    amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    alert_threshold: Mapped[int] = mapped_column(default=80)
+    status: Mapped[str] = mapped_column(String(20), default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class BankStatementLine(Base):
+    __tablename__ = "bank_statement_lines"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    bank_account_id: Mapped[int] = mapped_column(ForeignKey("bank_accounts.id"), index=True)
+    reconciliation_id: Mapped[int | None] = mapped_column(ForeignKey("bank_reconciliations.id"), nullable=True, index=True)
+    statement_date: Mapped[date] = mapped_column(Date, index=True)
+    description: Mapped[str] = mapped_column(String(240))
+    reference: Mapped[str] = mapped_column(String(80), default="")
+    amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    direction: Mapped[str] = mapped_column(String(10), default="credit")
+    currency: Mapped[str] = mapped_column(String(3), default="INR")
+    status: Mapped[str] = mapped_column(String(20), default="unmatched", index=True)
+    matched_journal_id: Mapped[int | None] = mapped_column(ForeignKey("journal_entries.id"), nullable=True)
+    matched_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    confidence: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class CreditDebitNote(Base):
+    __tablename__ = "credit_debit_notes"
+    __table_args__ = (UniqueConstraint("company_id", "number", name="uq_credit_debit_note_company_number"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    source_invoice_id: Mapped[int | None] = mapped_column(ForeignKey("invoices.id"), nullable=True, index=True)
+    note_type: Mapped[str] = mapped_column(String(10), index=True)
+    number: Mapped[str] = mapped_column(String(40), index=True)
+    note_date: Mapped[date] = mapped_column(Date, default=date.today)
+    amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    reason: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="draft")
+    journal_entry_id: Mapped[int | None] = mapped_column(ForeignKey("journal_entries.id"), nullable=True)
+    reversal_journal_id: Mapped[int | None] = mapped_column(ForeignKey("journal_entries.id"), nullable=True)
+    reversed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class FixedAsset(Base):
     __tablename__ = "fixed_assets"
     __table_args__ = (UniqueConstraint("company_id", "code", name="uq_fixed_asset_company_code"),)
@@ -856,6 +956,13 @@ class FixedAsset(Base):
     depreciation_method: Mapped[str] = mapped_column(String(20), default="straight_line")
     accumulated_depreciation: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
     status: Mapped[str] = mapped_column(String(20), default="active")
+    asset_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
+    accumulated_depreciation_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
+    depreciation_expense_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
+    impairment_loss: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    disposal_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    disposal_proceeds: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    disposal_journal_id: Mapped[int | None] = mapped_column(ForeignKey("journal_entries.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 

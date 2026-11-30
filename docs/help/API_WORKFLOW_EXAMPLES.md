@@ -19,3 +19,31 @@ Use `/docs` for exact request schemas.
 3. Convert quote; confirm PO; receive goods.
 4. Submit integrated supplier invoice with match tolerances.
 5. Inspect match result, event and journal link.
+
+## Subledger to GL and period close
+
+1. Confirm the posting date falls inside an `open` fiscal period.
+2. `POST /api/v1/finance/subledger/sync` with `{ "company_id": 1 }`. Re-run safely; each invoice, payment and GRN posts at most once.
+3. `GET /api/v1/trial-balance?company_id=1` and reconcile with AR/AP ageing.
+4. `POST /api/v1/finance/journals/{entry_id}/reverse` with `{ "reversal_date": "2026-11-30" }` where allowed.
+5. Close the period; further generated or reversed postings are rejected with HTTP 409.
+
+## Bank reconciliation
+
+1. `POST /api/v1/bank-reconciliations` to open a statement with opening/closing balances.
+2. `POST /api/v1/finance/bank-statement-lines` for each imported line.
+3. `POST /api/v1/finance/bank-reconciliations/{id}/auto-match` with `{ "tolerance_days": 3, "auto_post_unmatched": true }`.
+4. `GET /api/v1/finance/bank-reconciliations/{id}/summary` for variance and unmatched ageing.
+
+## Multi-currency close
+
+1. `POST /api/v1/finance/currencies` and `/api/v1/finance/exchange-rates`.
+2. Create invoices/payments with `currency` and `exchange_rate`.
+3. Sync the subledger, then `POST /api/v1/finance/fx-revalue` with `{ "company_id": 1, "as_of": "2026-11-30" }`.
+4. Re-running revaluation for the same invoice and date skips already-posted adjustments.
+
+## Fixed assets and notes
+
+1. `PATCH /api/v1/finance/fixed-assets/{id}` to link GL accounts.
+2. `POST .../capitalize`, `.../depreciate` and `.../dispose` in lifecycle order.
+3. `POST /api/v1/finance/credit-debit-notes`, then `.../{id}/post` and `.../{id}/reverse` as needed.

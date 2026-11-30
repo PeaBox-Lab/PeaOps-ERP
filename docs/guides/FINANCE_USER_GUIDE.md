@@ -24,3 +24,30 @@ Debits equal credits. Posted journals are immutable in principle. Allocations ca
 
 ## v0.8.2 journal posting
 Posting a journal requires an approved `journal_post` record bound to that journal entry. The preparer and checker must be distinct.
+
+## Finance core workspace (new)
+
+The **Finance core** navigation group contains the controller-facing workflows added in Phase 1:
+
+1. **Currencies / Exchange rates** — maintain company currencies and dated rates.
+2. **FX revaluation** — revalue open foreign-currency invoices once per invoice and date; gains/losses post automatically.
+3. **Budgets / Budget variance** — set account and period budgets, then review actuals and alert thresholds.
+4. **Subledger → GL sync** — post unposted invoices, payments and goods receipts. Re-running is safe; each document posts once.
+5. **Bank statement lines / Bank reconciliation workbench** — import lines, auto-match by amount/date/reference and post unmatched lines to a clearing account.
+6. **Credit & debit notes** — create, post and reverse notes against source invoices.
+7. **Journal / Invoice reversals** — reverse a posted journal or an invoice that has been synced to the GL.
+8. **Cash flow** — review direct cash movement and the indirect operating-profit view.
+
+The existing **Finance → Fixed assets** page now links GL accounts and supports capitalisation, depreciation and disposal from the same row actions.
+
+### Recommended month-end order
+
+1. Confirm all source documents are posted and period status is open.
+2. Run **Subledger → GL sync** and review **Trial balance**.
+3. Import and auto-match bank statement lines; investigate anything left in clearing.
+4. Revalue foreign-currency balances.
+5. Capitalise/depreciate/dispose fixed assets.
+6. Post credit/debit notes and any approved reversals.
+7. Review **Budget variance** and **Cash flow**, then export evidence.
+
+All generated journals respect closed periods. If a period is closed, the action is rejected with the period code instead of posting silently.

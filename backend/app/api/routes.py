@@ -73,9 +73,10 @@ def invoice_view(obj: Invoice):
     return {
         "id": obj.id, "number": obj.number, "invoice_type": obj.invoice_type,
         "party_id": obj.party_id, "invoice_date": obj.invoice_date, "due_date": obj.due_date,
-        "currency": obj.currency, "subtotal": str(obj.subtotal), "tax_amount": str(obj.tax_amount),
-        "total_amount": str(obj.total_amount), "paid_amount": str(obj.paid_amount),
-        "outstanding": str(obj.outstanding), "status": obj.status,
+        "currency": obj.currency, "exchange_rate": str(obj.exchange_rate),
+        "subtotal": str(obj.subtotal), "tax_amount": str(obj.tax_amount),
+        "total_amount": str(obj.total_amount), "base_amount": str(obj.base_amount),
+        "paid_amount": str(obj.paid_amount), "outstanding": str(obj.outstanding), "status": obj.status,
     }
 @router.post("/companies")
 def create_company(data: CompanyCreate, db: Session = Depends(get_db)):
@@ -123,7 +124,7 @@ def trial_balance(company_id: int, db: Session = Depends(get_db)):
     q = (select(Account.code, Account.name, func.coalesce(func.sum(JournalLine.debit), 0), func.coalesce(func.sum(JournalLine.credit), 0))
          .join(JournalLine, JournalLine.account_id == Account.id)
          .join(JournalEntry, JournalEntry.id == JournalLine.entry_id)
-         .where(Account.company_id == company_id, JournalEntry.status == "posted")
+         .where(Account.company_id == company_id, JournalEntry.status.in_(["posted", "reversed"]))
          .group_by(Account.id, Account.code, Account.name).order_by(Account.code))
     return [{"code": c, "account": n, "debit": str(d), "credit": str(cr), "balance": str(Decimal(d)-Decimal(cr))} for c,n,d,cr in db.execute(q).all()]
 @router.post("/parties")
@@ -224,7 +225,7 @@ def create_invoice(data: InvoiceCreate, db: Session = Depends(get_db)):
     number = data.number or next_number(db, data.company_id, f"{data.invoice_type}_invoice")
     obj = Invoice(company_id=data.company_id, party_id=data.party_id, invoice_type=data.invoice_type,
                   number=number, invoice_date=data.invoice_date, due_date=data.due_date,
-                  currency=data.currency, description=data.description)
+                  currency=data.currency, exchange_rate=data.exchange_rate, description=data.description)
     obj.lines = [InvoiceLine(**line.model_dump()) for line in data.lines]
     try: obj.recalculate()
     except ValueError as exc: raise HTTPException(400, str(exc))
@@ -258,7 +259,9 @@ def create_payment(data: PaymentCreate, db: Session = Depends(get_db)):
     obj = Payment(**data.model_dump(), unallocated_amount=data.amount)
     db.add(obj); db.flush(); audit(db, "post", data.payment_type, obj.id, obj.reference)
     db.commit(); db.refresh(obj)
-    return {"id": obj.id, "reference": obj.reference, "amount": str(obj.amount), "unallocated_amount": str(obj.unallocated_amount), "status": obj.status}
+    return {"id": obj.id, "reference": obj.reference, "exchange_rate": str(obj.exchange_rate),
+            "amount": str(obj.amount), "base_amount": str(obj.base_amount),
+            "unallocated_amount": str(obj.unallocated_amount), "status": obj.status}
 @router.post("/payments/{payment_id}/allocate")
 def allocate_payment(payment_id: int, data: AllocationCreate, db: Session = Depends(get_db)):
     payment = db.scalar(select(Payment).options(selectinload(Payment.allocations)).where(Payment.id == payment_id))
@@ -993,7 +996,7 @@ def list_integration_events(company_id:int,status:str|None=None,db:Session=Depen
 def posted_account_rows(company_id:int,db:Session):
     q=(select(Account.id,Account.code,Account.name,Account.account_type,func.coalesce(func.sum(JournalLine.debit),0),func.coalesce(func.sum(JournalLine.credit),0))
        .join(JournalLine,JournalLine.account_id==Account.id).join(JournalEntry,JournalEntry.id==JournalLine.entry_id)
-       .where(Account.company_id==company_id,JournalEntry.status=="posted")
+       .where(Account.company_id==company_id,JournalEntry.status.in_(["posted","reversed"]))
        .group_by(Account.id,Account.code,Account.name,Account.account_type).order_by(Account.code))
     return db.execute(q).all()
 
@@ -1421,13 +1424,13 @@ def provision_company(data: ProvisionCompanyRequest, db: Session = Depends(get_d
     db.add(c); db.flush()
     # Chart of accounts
     account_ids = {}
-    ACCOUNTS = [("1000","Cash & Bank","asset"),("1100","Accounts Receivable","asset"),("1200","Inventory","asset"),("1500","Fixed Assets","asset"),("2000","Accounts Payable","liability"),("2100","Taxes Payable","liability"),("3000","Owner's Equity","equity"),("4000","Sales Revenue","revenue"),("5000","Cost of Goods Sold","expense"),("6000","Operating Expenses","expense"),("7000","Depreciation","expense"),("8000","Interest & Finance Costs","expense")]
+    ACCOUNTS = [("1000","Cash & Bank","asset"),("1100","Accounts Receivable","asset"),("1200","Inventory","asset"),("1500","Fixed Assets","asset"),("1550","Accumulated Depreciation","asset"),("2000","Accounts Payable","liability"),("2100","Taxes Payable","liability"),("3000","Owner's Equity","equity"),("4000","Sales Revenue","revenue"),("4100","Sales Returns","revenue"),("5000","Cost of Goods Sold","expense"),("6000","Operating Expenses","expense"),("7000","Depreciation","expense"),("8000","Interest & Finance Costs","expense"),("8100","FX Gain","revenue"),("8200","FX Loss","expense"),("9000","Bank Clearing","asset")]
     for code2, name_, atype in ACCOUNTS:
         a = Account(company_id=c.id, code=code2, name=name_, account_type=atype)
         db.add(a); db.flush(); account_ids[code2] = a.id
     # Posting profiles
-    db.add(PostingProfile(company_id=c.id, profile_type="sales", receivable_account_id=account_ids["1100"], revenue_account_id=account_ids["4000"], inventory_account_id=account_ids["1200"], cogs_account_id=account_ids["5000"]))
-    db.add(PostingProfile(company_id=c.id, profile_type="procurement", payable_account_id=account_ids["2000"], inventory_account_id=account_ids["1200"], expense_account_id=account_ids["6000"]))
+    db.add(PostingProfile(company_id=c.id, profile_type="sales", receivable_account_id=account_ids["1100"], revenue_account_id=account_ids["4000"], sales_returns_account_id=account_ids["4100"], inventory_account_id=account_ids["1200"], cogs_account_id=account_ids["5000"], asset_account_id=account_ids["1500"], accumulated_depreciation_account_id=account_ids["1550"], depreciation_expense_account_id=account_ids["7000"], clearing_account_id=account_ids["9000"], fx_gain_account_id=account_ids["8100"], fx_loss_account_id=account_ids["8200"]))
+    db.add(PostingProfile(company_id=c.id, profile_type="procurement", payable_account_id=account_ids["2000"], inventory_account_id=account_ids["1200"], expense_account_id=account_ids["6000"], clearing_account_id=account_ids["9000"], asset_account_id=account_ids["1500"], accumulated_depreciation_account_id=account_ids["1550"], depreciation_expense_account_id=account_ids["7000"], fx_gain_account_id=account_ids["8100"], fx_loss_account_id=account_ids["8200"]))
     # Fiscal periods: close previous month, current open, next open
     today = date.today()
     def _add_months(d: date, months: int) -> date:
