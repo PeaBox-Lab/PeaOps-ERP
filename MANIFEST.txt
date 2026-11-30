@@ -27,6 +27,7 @@
 ./backend/alembic/versions/20261130_0008_hr_payroll.py
 ./backend/alembic/versions/20261201_0009_finance_core.py
 ./backend/alembic/versions/20261202_0010_peawork_integration.py
+./backend/alembic/versions/20261203_0011_peawork_expense_claims.py
 ./backend/app/__init__.py
 ./backend/app/api/__init__.py
 ./backend/app/api/finance_routes.py

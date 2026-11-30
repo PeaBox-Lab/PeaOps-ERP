@@ -727,11 +727,18 @@ const M: ModuleCfg[] = [
         { key: 'statutory_payable_account_id', label: 'Statutory payable account', type: 'select', asNumber: true, optionsFrom: { ...ACCOUNT_SRC } },
         { key: 'employer_statutory_expense_account_id', label: 'Employer statutory expense account', type: 'select', asNumber: true, optionsFrom: { ...ACCOUNT_SRC } },
         { key: 'employer_statutory_payable_account_id', label: 'Employer statutory payable account', type: 'select', asNumber: true, optionsFrom: { ...ACCOUNT_SRC } },
-        { key: 'salary_clearing_account_id', label: 'Salary clearing account', type: 'select', asNumber: true, optionsFrom: { ...ACCOUNT_SRC } },
-        { key: 'account_mappings', label: 'Extra label → account mapping (JSON)', type: 'textarea', def: '{}' },
+        { key: 'salary_clearing_account_id', label: 'Salary / reimbursement clearing account', type: 'select', asNumber: true, optionsFrom: { ...ACCOUNT_SRC } },
+        { key: 'expense_expense_account_id', label: 'Default expense claim expense account', type: 'select', asNumber: true, optionsFrom: { ...ACCOUNT_SRC } },
+        { key: 'expense_payable_account_id', label: 'Reimbursement payable account (fallback)', type: 'select', asNumber: true, optionsFrom: { ...ACCOUNT_SRC } },
+        { key: 'account_mappings', label: 'Extra payroll label → account mapping (JSON)', type: 'textarea', def: '{}' },
+        { key: 'expense_category_mappings', label: 'Expense category → account mapping (JSON)', type: 'textarea', def: '{}' },
       ], transform: payload => {
-        try { return { account_mappings: JSON.parse(String(payload.account_mappings || '{}')) }; }
-        catch { throw new Error('Account mappings must be valid JSON'); }
+        try {
+          return {
+            account_mappings: JSON.parse(String(payload.account_mappings || '{}')),
+            expense_category_mappings: JSON.parse(String(payload.expense_category_mappings || '{}')),
+          };
+        } catch { throw new Error('Account mappings must be valid JSON'); }
       } },
       actions: [{ label: 'Test connection', path: () => '/integrations/peawork/connections/test', spec: { title: 'Test PeaWork connection', fields: [] }, permission: 'integration:operate' }],
       writePermission: 'integration:operate',
@@ -756,6 +763,24 @@ const M: ModuleCfg[] = [
     { id: 'pw-runs', title: 'Payroll bridges', getPath: '/integrations/peawork/payroll-runs', empty: 'No payroll runs have been bridged yet.',
       actions: [{ label: 'Download JSON dump', path: id => `/integrations/peawork/payroll-runs/${id}/export?company_id=${CID()}`, method: 'GET', download: 'peawork-payroll-run.json', permission: 'data:view' }],
       note: 'Select a run, then download its validated payload and journal reference for audit or offline transfer.' },
+    { id: 'pw-claim-pull', title: 'Pull expense claim', post: { label: 'Pull and post', path: '/integrations/peawork/expense-claims/pull' },
+      spec: { title: 'Pull reimbursed expense claim', fields: [
+        { key: 'claim_id', label: 'PeaWork claim ID', type: 'number', required: true, min: 1 },
+        { key: 'posting_date', label: 'Posting date (optional)', type: 'date', def: '' },
+      ] }, writePermissions: ['integration:operate', 'finance:post'],
+      note: 'Only claims with status reimbursed are accepted. The journal debits the mapped expense account and credits the bank / reimbursement clearing account.' },
+    { id: 'pw-claim-import', title: 'Import expense claim dump', post: { label: 'Import and post', path: '/integrations/peawork/expense-claims/import' },
+      spec: { title: 'Import PeaWork expense claim dump', fields: [
+        { key: 'claim_json', label: 'Claim JSON', type: 'textarea', required: true, def: '{"id":42,"org_id":"11111111-2222-3333-4444-555555555555","title":"Client dinner","category":"travel","amount":1250,"currency":"INR","status":"reimbursed","reimbursed_on":"2026-11-30"}' },
+        { key: 'posting_date', label: 'Posting date (optional)', type: 'date', def: '' },
+      ], transform: payload => {
+        try { return { claim: JSON.parse(String(payload.claim_json)) }; }
+        catch { throw new Error('Claim JSON must be valid'); }
+      } }, writePermissions: ['integration:operate', 'finance:post'],
+      note: 'Offline path for scheduled exports. It applies the same terminal-status, currency, account-mapping, period and replay controls as the API pull.' },
+    { id: 'pw-claims', title: 'Expense bridges', getPath: '/integrations/peawork/expense-claims', empty: 'No expense claims have been bridged yet.',
+      actions: [{ label: 'Download JSON dump', path: id => `/integrations/peawork/expense-claims/${id}/export?company_id=${CID()}`, method: 'GET', download: 'peawork-expense-claim.json', permission: 'data:view' }],
+      note: 'Select a claim, then download its validated payload and journal reference for audit or offline transfer.' },
   ]},
   { id: 'platform', label: 'Platform', icon: '▦', pages: [
     { id: 'notifications', title: 'Notifications', getPath: '/notifications', post: { label: 'Create notification', path: '/notifications', body: '{}' }, spec: { title: 'New notification', query: true, fields: [
@@ -923,7 +948,7 @@ function Login({ onLogin }: { onLogin: () => void }) {
       onLogin();
     } catch (err) { setError(err instanceof Error ? err.message : 'Sign-in failed'); } finally { setBusy(false); }
   };
-  return (<div className="loginWrap"><div className="loginArt"><p className="eyebrow">PEAOPS ERP</p><h1>Run your whole<br/>business from one<br/><em>clean cockpit.</em></h1><p>Finance • Sales • Procurement • Inventory • Projects • Manufacturing — on your own Linux server, Apache-2.0.</p><ul><li>✓ Multi-company, RBAC, maker-checker approvals</li><li>✓ Postgres, Docker, SSO-ready, audit trail</li><li>✓ 153 automated tests</li></ul></div>
+  return (<div className="loginWrap"><div className="loginArt"><p className="eyebrow">PEAOPS ERP</p><h1>Run your whole<br/>business from one<br/><em>clean cockpit.</em></h1><p>Finance • Sales • Procurement • Inventory • Projects • Manufacturing — on your own Linux server, Apache-2.0.</p><ul><li>✓ Multi-company, RBAC, maker-checker approvals</li><li>✓ Postgres, Docker, SSO-ready, audit trail</li><li>✓ 159 automated tests</li></ul></div>
     <form className="loginCard" onSubmit={submit}><p className="eyebrow">SIGN IN</p><h2>Welcome back</h2>{error && <ErrorNote e={error} />}
       <Field label="Company ID" value={companyId} onChange={setCompanyId} required type="number" />
       <Field label="Username" value={username} onChange={setUsername} required placeholder="admin" />

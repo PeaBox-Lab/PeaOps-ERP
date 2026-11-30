@@ -56,3 +56,10 @@ Use `/docs` for exact request schemas.
 4. `POST /api/v1/integrations/peawork/payroll-runs/pull` with `{ "company_id": 1, "run_id": "<finalized-run-uuid>" }`, or `POST .../payroll-runs/import` with `{ "company_id": 1, "run": {...}, "export": {...} }` for an offline dump.
 5. `GET /api/v1/integrations/peawork/payroll-runs?company_id=1` to inspect the bridge, then `GET .../payroll-runs/{run_id}/export?company_id=1` to download the validated JSON payload.
 6. Repeat the pull/import safely: the same finalized revision replays the original journal instead of posting twice.
+
+## PeaWork reimbursed expense claims
+
+1. In PeaWork, submit and approve the claim through `/api/v2/expense_claims/{id}/transition` and `/api/v2/approvals/{task_id}/decide`, then transition it to `reimbursed`. PeaOps does not perform HR approvals.
+2. `POST /api/v1/integrations/peawork/expense-claims/pull` with `{ "company_id": 1, "claim_id": 42 }`, or `POST .../expense-claims/import` with `{ "company_id": 1, "claim": {...} }` for an offline dump.
+3. `GET /api/v1/integrations/peawork/expense-claims?company_id=1` to inspect bridges, then `GET .../expense-claims/{claim_id}/export?company_id=1` to download the validated payload.
+4. Re-running the same reimbursed claim replays the original journal. Only the terminal `reimbursed` status is accepted; `approved` claims are not posted.

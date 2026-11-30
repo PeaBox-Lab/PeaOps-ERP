@@ -1,6 +1,16 @@
 
 # Changelog
 
+## Unreleased — PeaWork expense-claim bridge
+### Added
+- Terminal `reimbursed` expense claims can be pulled from PeaWork `/api/v2/expense_claims/{id}` or imported from an offline JSON dump into one source-keyed GL journal per claim.
+- Connection-level default expense account, reimbursement payable fallback account and category-to-account mappings; HRMS approval state is never recalculated in PeaOps.
+- Guided **Pull expense claim**, **Import expense claim dump** and **Expense bridges** pages with downloadable audit dumps.
+- Alembic revision `20261203_0011` and six backend acceptance tests for reimbursement posting, replay, API pull, organisation mismatch, permissions, tenancy, currency, unmapped categories, closed periods and rule validation.
+
+### Changed
+- Backend suite expanded from 153 to 159 passing tests.
+
 ## Unreleased — PeaWork integration bridge
 ### Added
 - PeaWork HRMS connection configuration that maps one company to one HRMS organisation, stores only a token environment-variable name, and validates the HRMS bearer session.

@@ -1,8 +1,9 @@
 """Pure validation and mapping rules for the PeaWork HRMS finance bridge.
 
-PeaWork owns payroll calculation and statutory logic. These rules only turn
-its finalized accounting export into a balanced, account-mapped PeaOps journal
-specification; they never recalculate salaries or deductions.
+PeaWork owns payroll calculation, statutory logic and expense approvals. These
+rules only turn a finalized payroll export or a reimbursed claim into a balanced,
+account-mapped PeaOps journal specification; they never recalculate salaries,
+deductions or claim amounts.
 """
 from __future__ import annotations
 
@@ -18,8 +19,10 @@ from urllib.parse import urlparse
 ZERO = Decimal("0.00")
 CENT = Decimal("0.01")
 ALLOWED_RUN_STATUSES = frozenset({"finalized", "paid"})
+CLAIM_STATUS = "reimbursed"
 ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+CLAIM_ID = re.compile(r"^[1-9][0-9]{0,17}$")
 
 
 @dataclass(frozen=True)
@@ -30,6 +33,19 @@ class NormalizedExport:
     entries: tuple[tuple[str, Decimal, Decimal], ...]
     total_debit: Decimal
     total_credit: Decimal
+
+
+@dataclass(frozen=True)
+class NormalizedClaim:
+    claim_id: str
+    title: str
+    category: str
+    amount: Decimal
+    currency: str
+    employee_id: str
+    reimbursed_on: str
+    description: str
+    receipt_url: str
 
 
 def money(value: Any) -> Decimal:
@@ -197,4 +213,81 @@ def export_bundle(run: dict[str, Any], export: NormalizedExport, journal_id: int
         },
         "journal_entry_id": journal_id,
         "source": "peawork-accounting-export",
+    }
+
+
+def validate_claim_id(value: Any) -> str:
+    claim_id = str(value or "").strip()
+    if not CLAIM_ID.match(claim_id):
+        raise ValueError("claim_id must be a positive integer from PeaWork")
+    return claim_id
+
+
+def normalize_claim(claim: dict[str, Any]) -> NormalizedClaim:
+    """Require a terminal reimbursement before a claim can reach the GL."""
+    if not isinstance(claim, dict):
+        raise ValueError("PeaWork expense claim must be a JSON object")
+    claim_id = validate_claim_id(claim.get("id") or claim.get("claim_id"))
+    status = str(claim.get("status") or "").strip().lower()
+    if status != CLAIM_STATUS:
+        raise ValueError(f"PeaWork claim must be reimbursed, not {status or 'unknown'}")
+    reimbursed_raw = claim.get("reimbursed_on") or claim.get("updated_at")
+    try:
+        reimbursed_on = date.fromisoformat(str(reimbursed_raw)[:10]).isoformat()
+    except (TypeError, ValueError) as exc:
+        raise ValueError("PeaWork claim has no valid reimbursed_on date") from exc
+    currency = str(claim.get("currency") or "").strip().upper()
+    if len(currency) != 3:
+        raise ValueError("PeaWork claim currency must be a three-letter code")
+    amount = money(claim.get("amount"))
+    if amount <= ZERO:
+        raise ValueError("PeaWork claim amount must be greater than zero")
+    return NormalizedClaim(
+        claim_id=claim_id,
+        title=str(claim.get("title") or f"Claim {claim_id}"),
+        category=str(claim.get("category") or "general").strip().lower() or "general",
+        amount=amount,
+        currency=currency,
+        employee_id=str(claim.get("employee_id") or ""),
+        reimbursed_on=reimbursed_on,
+        description=str(claim.get("description") or ""),
+        receipt_url=str(claim.get("receipt_url") or ""),
+    )
+
+
+def resolve_claim_expense_account(claim: NormalizedClaim, connection: Any,
+                                  mappings: dict[str, int] | None = None) -> int | None:
+    mapping = mappings if mappings is not None else parse_account_mappings(connection.expense_category_mappings_json)
+    return mapping.get(claim.category) or connection.expense_expense_account_id
+
+
+def claim_idempotency_key(organization_id: str, claim_id: str, reimbursed_on: str) -> str:
+    raw = f"peawork:expense:{organization_id}:{claim_id}:{reimbursed_on}"
+    if len(raw) <= 120:
+        return raw
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    return f"peawork:expense:{digest}"
+
+
+def claim_bundle(claim: NormalizedClaim, expense_account_id: int, clearing_account_id: int,
+                 journal_id: int | None = None) -> dict[str, Any]:
+    return {
+        "claim": {
+            "id": claim.claim_id,
+            "title": claim.title,
+            "category": claim.category,
+            "amount": str(claim.amount),
+            "currency": claim.currency,
+            "employee_id": claim.employee_id,
+            "status": CLAIM_STATUS,
+            "reimbursed_on": claim.reimbursed_on,
+            "description": claim.description,
+            "receipt_url": claim.receipt_url,
+        },
+        "entries": [
+            {"account": "expense", "account_id": expense_account_id, "debit": str(claim.amount), "credit": "0.00"},
+            {"account": "clearing", "account_id": clearing_account_id, "debit": "0.00", "credit": str(claim.amount)},
+        ],
+        "journal_entry_id": journal_id,
+        "source": "peawork-expense-claim",
     }

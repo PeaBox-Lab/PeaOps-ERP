@@ -64,7 +64,7 @@ Draft notes can be created against an optional source invoice, posted using post
 
 ## PeaWork payroll bridge
 
-Finalized payroll can be brought into the GL from PeaWork-HRMS without duplicating HR data in PeaOps. Configure `Integrations → PeaWork connection`, then pull a run or import an offline accounting-export dump. The bridge validates finality, currency, balance and account ownership before posting one source-keyed journal per finalized run. See `docs/INTEGRATION.md` for the full contract and replay policy.
+Finalized payroll and terminal reimbursed expense claims can be brought into the GL from PeaWork-HRMS without duplicating HR data in PeaOps. Configure `Integrations → PeaWork connection`, then pull a run/claim or import an offline JSON dump. The bridge validates finality, currency, account ownership, period status and replay keys before posting one source-keyed journal per source document. Payroll exports must be balanced; claims derive a category-mapped expense/clearing journal only after HRMS marks them `reimbursed`. See `docs/INTEGRATION.md` for the full contract and replay policy.
 
 ## Permissions and tenancy
 

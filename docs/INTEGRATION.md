@@ -40,8 +40,10 @@ Two paths feed the same validator and posting service:
    - statutory payable (default for labels ending in `Payable`);
    - employer statutory expense;
    - employer statutory payable;
-   - salary clearing.
-3. Add exact label overrides in `account_mappings` for any non-standard PeaWork component labels.
+   - salary / reimbursement clearing;
+   - default expense-claim expense account;
+   - reimbursement payable fallback account.
+3. Add exact label overrides in `account_mappings` for any non-standard PeaWork payroll component labels, and category overrides in `expense_category_mappings` for expense claims.
 4. `POST /api/v1/integrations/peawork/connections/test` verifies bearer access and payroll-run visibility.
 
 ### Posting controls
@@ -54,9 +56,22 @@ Two paths feed the same validator and posting service:
 - A replay returns the original journal instead of posting a second one. Corrections must be reversed through the finance reversal endpoint and reposted with a new finalization revision.
 - Connection/config writes require `integration:operate`; import and pull additionally require `finance:post`. Reads require `data:view`.
 
+### Reimbursed expense claims
+
+PeaWork's v2 `expense_claims` module keeps approval state, receipts and reimbursement dates. HRMS has no claim-level accounting export, so PeaOps derives a two-line journal from the terminal claim: it never changes claim status or recalculates amounts.
+
+- `POST /api/v1/integrations/peawork/expense-claims/pull` calls `GET /api/v2/expense_claims/{claim_id}` with the configured bearer token.
+- `POST /api/v1/integrations/peawork/expense-claims/import` accepts an offline `claim` JSON object.
+- `GET /api/v1/integrations/peawork/expense-claims/{claim_id}/export` returns the validated stored bundle.
+- Only `status == "reimbursed"` is accepted. `approved` is deliberately not posted because it would duplicate the expense when the claim later becomes reimbursed.
+- The claim's `org_id`, when present, must equal the configured PeaWork organisation; currency must equal the PeaOps company base currency.
+- The expense account comes from `expense_category_mappings` by exact category, falling back to `expense_expense_account_id`. The clearing credit uses `salary_clearing_account_id`, falling back to `expense_payable_account_id`.
+- Posting date defaults to `reimbursed_on`. Idempotency key: `peawork:expense:<organization_id>:<claim_id>:<reimbursed_on>`.
+- All posted claims are source-keyed, replay-safe, period-guarded and auditable as `IntegrationEvent` / `DocumentLink` records.
+
 ### What is deliberately out of scope
 
-PeaOps does not store payslips, reimplement PF/ESI/PT/TDS calculation, trigger PeaWork approvals, or use HRMS webhooks as a posting trigger. HRMS API keys are not enforced for API authentication in PeaWork, so use a dedicated service user’s bearer session until machine auth is added there. Raw HRMS database dumps are not supported as integration payloads because they include users, password hashes, sessions and documents.
+PeaOps does not store payslips or claim receipts, reimplement PF/ESI/PT/TDS calculation, re-run expense approvals, or use HRMS webhooks as a posting trigger. HRMS API keys are not enforced for API authentication in PeaWork, so use a dedicated service user’s bearer session until machine auth is added there. Raw HRMS database dumps are not supported as integration payloads because they include users, password hashes, sessions and documents.
 
 ## Traceability
 

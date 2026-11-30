@@ -118,7 +118,7 @@ Status legend: **Done** (this revamp), **In progress** (this revamp), **Next**, 
 | Shared `api()` in search/company switcher/provisioning; logout revocation; SSO login button | Frontend | Done | No direct `fetch('/api/...')` remains in UI components except auth helpers |
 | Search results open target records; row actions use selected ID; SMS? (no) via row click | Frontend | Done | Search result click sets action target |
 | PWA shell, manifest, icon, service worker registration | Frontend | Done | Manifest and SW served; install prompt available in production build |
-| MFA, path-ID tenancy, SSO, token lifecycle, provisioning, work order | Backend | Done | 153 tests pass, including tenant/SSO/MFA/provisioning and PeaWork bridge probes |
+| MFA, path-ID tenancy, SSO, token lifecycle, provisioning, work order | Backend | Done | 159 tests pass, including tenant/SSO/MFA/provisioning and PeaWork bridge probes |
 | GST payload consistency, XML/PDF escaping | Backend | Done | Escaping tests pass; payload uses seller/HSN/POS |
 | Installer env/preflight/cert/executable-bit, CI ports/secrets/Bandit/release gates | Deployment | Done (this pass) | `sh -n`, PowerShell parse, `docker compose config -q`, repository check and CI config updated; clean-VM dry run still advised |
 | Hidden desktop launcher with health wait, uninstall, Linux stop, docs | Deployment | Done (this pass) | Windows VBS still hides console; launcher docs in README and `deployment/desktop/README.md` |
@@ -136,7 +136,7 @@ Status legend: **Done** (this revamp), **In progress** (this revamp), **Next**, 
 ### Phase 2 — Fill the SME module gaps (next 4–8 weeks)
 
 1. **Done — HR/payroll foundation:** departments, designations, employees, attendance, leave, salary structures, payroll runs, payslips, expense claims, PF/ESI/PT-ready fields, approvals and project timesheets, with guided UI. PeaWork-HRMS is now the system of record for ongoing HR/payroll depth.
-2. **Done — PeaWork finance bridge:** API pull and JSON dump import of finalized payroll accounting exports, with explicit org/currency/account mapping, replay control, tenant checks, audit links and JSON dump export. No HR logic is duplicated in PeaOps.
+2. **Done — PeaWork finance bridge:** API pull and JSON dump import of finalized payroll accounting exports and terminal reimbursed expense claims, with explicit org/currency/account mapping, replay control, tenant checks, audit links and JSON dump export. No HR logic is duplicated in PeaOps.
 3. **Payroll depth in PeaWork:** statutory registers, PF/ESI/PT/TDS reports, salary revision history and reimbursement workflow remain owned by the HRMS repository.
 4. **CRM depth:** lead activities/tasks, lead → party/quote conversion, pipeline stages, probability forecast, owner assignment and email integration.
 5. **Projects/timesheets:** time entries, resource allocation, milestones, budget consumption and project profitability; billable time → invoice.
@@ -195,7 +195,7 @@ Installers now source a single canonical `.env.production`, generate superadmin 
 
 Do not label this build “GA” until all of the following are true:
 
-1. `python -m pytest -q` passes: 153 tests in the current tree, including the revamp, finance-core and PeaWork bridge regression tests.
+1. `python -m pytest -q` passes: 159 tests in the current tree, including the revamp, finance-core and PeaWork bridge regression tests.
 2. `npx tsc --noEmit` and `npm run build` pass with pinned dependencies.
 3. Playwright smoke passes against the seeded demo stack, including protected PDF download.
 4. k6 smoke and write-path load tests meet published thresholds.

@@ -26,9 +26,10 @@ from app.domain.models import (
     Account, Company, IntegrationEvent, JournalEntry, PeaworkConnection,
 )
 from app.domain.peawork_rules import (
-    export_bundle, idempotency_key, normalize_base_url,
-    normalize_export, normalize_run_metadata, parse_account_mappings,
-    resolve_account, validate_env_name, validate_run_id,
+    claim_bundle, claim_idempotency_key, export_bundle, idempotency_key,
+    normalize_base_url, normalize_claim, normalize_export, normalize_run_metadata,
+    parse_account_mappings, resolve_account, resolve_claim_expense_account,
+    validate_claim_id, validate_env_name, validate_run_id,
 )
 from app.security.service import require_permission
 
@@ -36,6 +37,8 @@ router = APIRouter(prefix="/api/v1/integrations/peawork", tags=["peawork-integra
 
 PROCESS_TYPE = "peawork_payroll"
 SOURCE_TYPE = "peawork_payroll_run"
+CLAIM_PROCESS_TYPE = "peawork_expense_claim"
+CLAIM_SOURCE_TYPE = "peawork_expense_claim"
 
 
 # ---------------------------------------------------------------------------
@@ -51,7 +54,10 @@ class ConnectionIn(BaseModel):
     employer_statutory_expense_account_id: int | None = None
     employer_statutory_payable_account_id: int | None = None
     salary_clearing_account_id: int | None = None
+    expense_expense_account_id: int | None = None
+    expense_payable_account_id: int | None = None
     account_mappings: dict[str, int] = Field(default_factory=dict)
+    expense_category_mappings: dict[str, int] = Field(default_factory=dict)
     active: bool = True
 
 
@@ -72,6 +78,18 @@ class ImportIn(BaseModel):
     posting_date: date | None = None
 
 
+class ClaimPullIn(BaseModel):
+    company_id: int
+    claim_id: int
+    posting_date: date | None = None
+
+
+class ClaimImportIn(BaseModel):
+    company_id: int
+    claim: dict[str, Any]
+    posting_date: date | None = None
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -80,6 +98,10 @@ def _connection_view(connection: PeaworkConnection) -> dict[str, Any]:
         mappings = parse_account_mappings(connection.account_mappings_json)
     except ValueError:
         mappings = {}
+    try:
+        category_mappings = parse_account_mappings(connection.expense_category_mappings_json)
+    except ValueError:
+        category_mappings = {}
     return {
         "id": connection.id,
         "company_id": connection.company_id,
@@ -91,7 +113,10 @@ def _connection_view(connection: PeaworkConnection) -> dict[str, Any]:
         "employer_statutory_expense_account_id": connection.employer_statutory_expense_account_id,
         "employer_statutory_payable_account_id": connection.employer_statutory_payable_account_id,
         "salary_clearing_account_id": connection.salary_clearing_account_id,
+        "expense_expense_account_id": connection.expense_expense_account_id,
+        "expense_payable_account_id": connection.expense_payable_account_id,
         "account_mappings": mappings,
+        "expense_category_mappings": category_mappings,
         "active": connection.active,
         "last_success_at": connection.last_success_at.isoformat() if connection.last_success_at else None,
     }
@@ -149,6 +174,16 @@ def _map_entries(db: Session, connection: PeaworkConnection, export) -> tuple[li
             credits.append((account_id, credit, memo))
     _require_company_accounts(db, connection.company_id, [row[0] for row in debits + credits])
     return debits, credits
+
+
+def _map_claim(db: Session, connection: PeaworkConnection, claim) -> tuple[int, int]:
+    mappings = parse_account_mappings(connection.expense_category_mappings_json)
+    expense_id = resolve_claim_expense_account(claim, connection, mappings)
+    clearing_id = connection.salary_clearing_account_id or connection.expense_payable_account_id
+    if not expense_id or not clearing_id:
+        raise HTTPException(409, "Configure a default expense account and a reimbursement clearing account")
+    _require_company_accounts(db, connection.company_id, [expense_id, clearing_id])
+    return expense_id, clearing_id
 
 
 def _event_view(event: IntegrationEvent, replay: bool = False) -> dict[str, Any]:
@@ -237,6 +272,72 @@ def _post_payroll_bundle(db: Session, connection: PeaworkConnection, run_raw: di
     return _event_view(event)
 
 
+def _post_claim_bundle(db: Session, connection: PeaworkConnection, claim_raw: dict[str, Any],
+                       posting_date: date | None) -> dict[str, Any]:
+    if not connection.active:
+        raise HTTPException(409, "PeaWork connection is inactive")
+    source_org = str(claim_raw.get("org_id") or "").strip()
+    if source_org and source_org != connection.organization_id:
+        raise HTTPException(400, "PeaWork claim belongs to a different organisation")
+    try:
+        claim = normalize_claim(claim_raw)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    company = db.get(Company, connection.company_id)
+    if not company or claim.currency != company.base_currency.upper():
+        raise HTTPException(400, f"Claim currency {claim.currency} does not match company currency {company.base_currency if company else '?'}")
+    try:
+        at_date = posting_date or date.fromisoformat(claim.reimbursed_on)
+    except ValueError as exc:
+        raise HTTPException(400, "Claim reimbursement date is invalid") from exc
+
+    key = claim_idempotency_key(connection.organization_id, claim.claim_id, claim.reimbursed_on)
+    existing = db.scalar(select(IntegrationEvent).where(
+        IntegrationEvent.company_id == connection.company_id,
+        IntegrationEvent.idempotency_key == key,
+    ))
+    if existing:
+        if existing.status == "completed":
+            return _event_view(existing, True)
+        raise HTTPException(409, "An integration attempt for this claim is already processing")
+    prior = db.scalar(select(JournalEntry.id).where(
+        JournalEntry.company_id == connection.company_id,
+        JournalEntry.source_type == CLAIM_SOURCE_TYPE,
+        JournalEntry.source_id == claim.claim_id,
+    ))
+    if prior:
+        raise HTTPException(409, "Expense claim is already posted; reverse its journal before posting a revision")
+
+    expense_id, clearing_id = _map_claim(db, connection, claim)
+    event = IntegrationEvent(company_id=connection.company_id, idempotency_key=key,
+                             process_type=CLAIM_PROCESS_TYPE, source_type=CLAIM_SOURCE_TYPE,
+                             source_id=claim.claim_id, status="processing")
+    db.add(event)
+    db.flush()
+
+    entry = _post_source_journal(
+        db, connection.company_id, at_date, f"REIMB-{claim.claim_id}",
+        f"PeaWork expense claim {claim.title}",
+        [(expense_id, claim.amount, f"PeaWork expense: {claim.category}")],
+        [(clearing_id, claim.amount, f"PeaWork reimbursement: claim {claim.claim_id}")],
+        source_type=CLAIM_SOURCE_TYPE, source_id=claim.claim_id,
+    )
+    if entry is None:
+        raise HTTPException(409, "Expense claim was claimed by a concurrent integration; retry after it completes")
+
+    details = json.dumps(claim_bundle(claim, expense_id, clearing_id, entry.id), sort_keys=True, default=str)
+    event.status = "completed"
+    event.result_type = "journal_entry"
+    event.result_id = str(entry.id)
+    event.details = details
+    event.completed_at = datetime.utcnow()
+    connection.last_success_at = datetime.utcnow()
+    _audit(db, "import_expense_claim", CLAIM_SOURCE_TYPE, claim.claim_id, f"journal_entry={entry.id}")
+    db.commit()
+    db.refresh(event)
+    return _event_view(event)
+
+
 # ---------------------------------------------------------------------------
 # Connection endpoints
 # ---------------------------------------------------------------------------
@@ -248,12 +349,15 @@ def save_connection(data: ConnectionIn, db: Session = Depends(get_db),
         base_url = normalize_base_url(data.base_url)
         credential_env = validate_env_name(data.credential_env)
         mappings = parse_account_mappings(data.account_mappings)
+        category_mappings = parse_account_mappings(data.expense_category_mappings)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     account_ids = [data.salary_expense_account_id, data.statutory_payable_account_id,
                    data.employer_statutory_expense_account_id,
-                   data.employer_statutory_payable_account_id, data.salary_clearing_account_id]
-    _require_company_accounts(db, company_id, account_ids + list(mappings.values()))
+                   data.employer_statutory_payable_account_id, data.salary_clearing_account_id,
+                   data.expense_expense_account_id, data.expense_payable_account_id]
+    _require_company_accounts(db, company_id,
+                              account_ids + list(mappings.values()) + list(category_mappings.values()))
 
     connection = _get_connection(db, company_id) if db.scalar(
         select(PeaworkConnection.id).where(PeaworkConnection.company_id == company_id)) else PeaworkConnection(company_id=company_id)
@@ -265,7 +369,10 @@ def save_connection(data: ConnectionIn, db: Session = Depends(get_db),
     connection.employer_statutory_expense_account_id = data.employer_statutory_expense_account_id
     connection.employer_statutory_payable_account_id = data.employer_statutory_payable_account_id
     connection.salary_clearing_account_id = data.salary_clearing_account_id
+    connection.expense_expense_account_id = data.expense_expense_account_id
+    connection.expense_payable_account_id = data.expense_payable_account_id
     connection.account_mappings_json = json.dumps(mappings, sort_keys=True)
+    connection.expense_category_mappings_json = json.dumps(category_mappings, sort_keys=True)
     connection.active = data.active
     db.add(connection)
     db.commit()
@@ -370,4 +477,85 @@ def export_payroll_run(run_id: str, company_id: int = Query(...), db: Session = 
         details = json.loads(event.details or "{}")
     except ValueError as exc:
         raise HTTPException(500, "Stored payroll bridge payload is invalid") from exc
+    return {"company_id": company_id, "idempotency_key": event.idempotency_key, **details}
+
+
+# ---------------------------------------------------------------------------
+# Expense claim endpoints
+# ---------------------------------------------------------------------------
+@router.post("/expense-claims/pull")
+def pull_expense_claim(data: ClaimPullIn, db: Session = Depends(get_db),
+                       principal=Depends(require_permission("integration:operate")),
+                       _finance=Depends(require_permission("finance:post"))):
+    company_id = require_company_access(principal, data.company_id)
+    connection = _get_connection(db, company_id)
+    try:
+        claim_id = validate_claim_id(data.claim_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    claim = _fetch_json(connection, f"/api/v2/expense_claims/{quote(claim_id, safe='')}")
+    if not isinstance(claim, dict):
+        raise HTTPException(502, "PeaWork expense-claim response is not an object")
+    return _post_claim_bundle(db, connection, claim, data.posting_date)
+
+
+@router.post("/expense-claims/import")
+def import_expense_claim(data: ClaimImportIn, db: Session = Depends(get_db),
+                         principal=Depends(require_permission("integration:operate")),
+                         _finance=Depends(require_permission("finance:post"))):
+    company_id = require_company_access(principal, data.company_id)
+    connection = _get_connection(db, company_id)
+    return _post_claim_bundle(db, connection, data.claim, data.posting_date)
+
+
+@router.get("/expense-claims")
+def list_expense_claims(company_id: int = Query(...), db: Session = Depends(get_db),
+                        principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
+    events = db.scalars(select(IntegrationEvent).where(
+        IntegrationEvent.company_id == company_id,
+        IntegrationEvent.process_type == CLAIM_PROCESS_TYPE,
+    ).order_by(IntegrationEvent.id.desc())).all()
+    rows = []
+    for event in events:
+        try:
+            details = json.loads(event.details or "{}")
+        except ValueError:
+            details = {}
+        claim = details.get("claim", {})
+        rows.append({
+            "claim_id": event.source_id,
+            "title": claim.get("title", event.source_id),
+            "category": claim.get("category", ""),
+            "amount": claim.get("amount", ""),
+            "currency": claim.get("currency", ""),
+            "status": event.status,
+            "reimbursed_on": claim.get("reimbursed_on", ""),
+            "journal_entry_id": event.result_id,
+            "completed_at": event.completed_at.isoformat() if event.completed_at else None,
+        })
+    return rows
+
+
+@router.get("/expense-claims/{claim_id}/export")
+def export_expense_claim(claim_id: str, company_id: int = Query(...), db: Session = Depends(get_db),
+                         principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
+    try:
+        claim_id = validate_claim_id(claim_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    event = db.scalar(select(IntegrationEvent).where(
+        IntegrationEvent.company_id == company_id,
+        IntegrationEvent.process_type == CLAIM_PROCESS_TYPE,
+        IntegrationEvent.source_type == CLAIM_SOURCE_TYPE,
+        IntegrationEvent.source_id == claim_id,
+        IntegrationEvent.status == "completed",
+    ).order_by(IntegrationEvent.id.desc()))
+    if not event:
+        raise HTTPException(404, "No completed PeaWork expense-claim bridge exists for this claim")
+    try:
+        details = json.loads(event.details or "{}")
+    except ValueError as exc:
+        raise HTTPException(500, "Stored expense-claim bridge payload is invalid") from exc
     return {"company_id": company_id, "idempotency_key": event.idempotency_key, **details}
