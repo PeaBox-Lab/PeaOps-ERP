@@ -3,7 +3,8 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
-from sqlalchemy import String, Date, DateTime, ForeignKey, Numeric, Boolean, Text, Index, UniqueConstraint
+import sqlalchemy as sa
+from sqlalchemy import String, Date, DateTime, ForeignKey, Numeric, Boolean, Text, Index, UniqueConstraint, Integer
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.db import Base
 from app.domain.rules import validate_journal, calculate_invoice, allocate_balance, ageing_bucket as resolve_ageing_bucket, issue_number
@@ -1006,16 +1007,28 @@ class Lead(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class PipelineStage(Base):
+    __tablename__ = "pipeline_stages"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    code: Mapped[str] = mapped_column(String(30), nullable=False)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer(), nullable=False, server_default=sa.text('1'))
+    default_probability: Mapped[int] = mapped_column(Integer(), nullable=False, server_default=sa.text('10'))
+    is_won: Mapped[bool] = mapped_column(Boolean(), nullable=False, server_default=sa.false())
+    is_lost: Mapped[bool] = mapped_column(Boolean(), nullable=False, server_default=sa.false())
+
+
 class Opportunity(Base):
     __tablename__ = "opportunities"
     id: Mapped[int] = mapped_column(primary_key=True)
     company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
     customer_id: Mapped[int | None] = mapped_column(ForeignKey("parties.id"), nullable=True)
     title: Mapped[str] = mapped_column(String(160))
-    stage: Mapped[str] = mapped_column(String(30), default="prospecting")
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
-    probability: Mapped[int] = mapped_column(default=10)
     expected_close: Mapped[date | None] = mapped_column(Date, nullable=True)
+    pipeline_stage_id: Mapped[int | None] = mapped_column(
+        ForeignKey("pipeline_stages.id", ondelete="SET NULL"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
@@ -1030,6 +1043,22 @@ class Tenant(Base):
     max_users: Mapped[int] = mapped_column(default=50)
     billing_customer_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
     region: Mapped[str] = mapped_column(String(40), default="in-central-1")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Task(Base):
+    __tablename__ = "tasks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    lead_id: Mapped[int | None] = mapped_column(ForeignKey("leads.id"), nullable=True, index=True)
+    opportunity_id: Mapped[int | None] = mapped_column(ForeignKey("opportunities.id"), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    estimated_hours: Mapped[int] = mapped_column(Integer(), default=0)
+    status: Mapped[str] = mapped_column(String(20), default="open")
+    assigned_to: Mapped[str] = mapped_column(String(120), default="system")
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
