@@ -8,8 +8,9 @@ client = TestClient(app)
 
 def _seed():
     with SessionLocal() as session:
-        if session.query(Company).first():
-            return
+        company = session.query(Company).filter(Company.code == "ACME").first()
+        if company:
+            return company.id
         company = Company(code="ACME", name="Acme Pvt Ltd", base_currency="INR")
         session.add(company); session.flush()
         role = Role(company_id=company.id, code="company_admin", name="Company Administrator", system_role=True)
@@ -21,14 +22,15 @@ def _seed():
         session.add(Item(company_id=company.id, sku="SKU-PSU", name="Bench PSU", unit="EA"))
         session.add(NumberSequence(company_id=company.id, document_type="ar_invoice", prefix="INV", next_number=1, padding=5))
         session.commit()
+        return company.id
 
 def test_pilot_login_and_invoice_flow():
-    _seed()
-    r = client.post("/api/v1/auth/login", json={"company_id": 1, "username": "admin", "password": "Admin@123456"})
+    company_id = _seed()
+    r = client.post("/api/v1/auth/login", json={"company_id": company_id, "username": "admin", "password": "Admin@123456"})
     assert r.status_code == 200, r.text
     h = {"Authorization": f"Bearer {r.json()['access_token']}"}
-    r = client.post("/api/v1/invoices", json={"company_id": 1, "party_id": 1, "invoice_type": "ar", "invoice_date": "2026-11-18", "due_date": "2026-12-18", "lines": [{"description": "Consulting services", "quantity": 10, "unit_price": 25000, "tax_rate": 18}]}, headers=h)
+    r = client.post("/api/v1/invoices", json={"company_id": company_id, "party_id": 1, "invoice_type": "ar", "invoice_date": "2026-11-18", "due_date": "2026-12-18", "lines": [{"description": "Consulting services", "quantity": 10, "unit_price": 25000, "tax_rate": 18}]}, headers=h)
     assert r.status_code == 200, r.text
     assert r.json()["number"] == "INV00001"
-    r = client.get("/api/v1/invoices", params={"company_id": 1}, headers=h)
+    r = client.get("/api/v1/invoices", params={"company_id": company_id}, headers=h)
     assert any(i["number"] == "INV00001" for i in r.json())

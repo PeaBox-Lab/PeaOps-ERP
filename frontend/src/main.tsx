@@ -482,6 +482,24 @@ const M: ModuleCfg[] = [
   { id: 'crm', label: 'CRM', icon: '◓', pages: [
     { id: 'leads', title: 'Leads', getPath: '/leads', form: 'lead', post: { label: 'Create lead', path: '/leads', body: '{}' }, empty: 'No leads yet.' },
     { id: 'opportunities', title: 'Opportunities', getPath: '/opportunities', form: 'opportunity', post: { label: 'Create opportunity', path: '/opportunities', body: '{}' }, empty: 'No opportunities yet.' },
+    { id: 'crm-pipeline', title: 'Pipeline stages', getPath: '/pipeline-stages', post: { label: 'Add stage', path: '/pipeline-stages', body: '{}' }, spec: { title: 'New pipeline stage', fields: [
+      { key: 'code', label: 'Stage code', required: true, def: 'prospecting' },
+      { key: 'name', label: 'Stage name', required: true, def: 'Prospecting' },
+      { key: 'sort_order', label: 'Sort order', type: 'number', def: '1', min: 0 },
+      { key: 'default_probability', label: 'Default win probability (%)', type: 'number', def: '10', min: 0, max: 100 },
+      { key: 'is_won', label: 'Won stage', type: 'checkbox', def: 'false' },
+      { key: 'is_lost', label: 'Lost stage', type: 'checkbox', def: 'false' },
+    ] }, empty: 'No pipeline stages yet.' },
+    { id: 'crm-tasks', title: 'CRM tasks', getPath: '/tasks', post: { label: 'Create task', path: '/tasks', body: '{}' }, spec: { title: 'New CRM task', fields: [
+      { key: 'lead_id', label: 'Lead ID (optional)', type: 'number', def: '', min: 0 },
+      { key: 'opportunity_id', label: 'Opportunity ID (optional)', type: 'number', def: '', min: 0 },
+      { key: 'title', label: 'Title', required: true, def: 'Follow up on proposal' },
+      { key: 'description', label: 'Details', def: '' },
+      { key: 'due_date', label: 'Due date (optional)', type: 'date' },
+      { key: 'status', label: 'Status', type: 'select', def: 'open', options: [['open','Open'], ['in_progress','In progress'], ['done','Done'], ['cancelled','Cancelled']] },
+      { key: 'assigned_to', label: 'Assigned to', def: 'system' },
+      { key: 'estimated_hours', label: 'Estimated hours', type: 'number', def: '0', step: 'any' },
+    ] }, empty: 'No CRM tasks yet.' },
   ]},
   { id: 'manufacturing', label: 'Manufacturing', icon: '◑', pages: [
     { id: 'boms', title: 'Bills of material', getPath: '/bill-of-materials', post: { label: 'Create BOM', path: '/bill-of-materials', body: '{}' }, spec: { title: 'New BOM', fields: [

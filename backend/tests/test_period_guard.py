@@ -38,32 +38,33 @@ def _seed_test_company():
                 session.add(Account(company_id=company.id, code=code, name=name,
                                     account_type=account_type))
         session.commit()
+        return company.id
 
 def _seed_period():
-    _seed_test_company()
+    company_id = _seed_test_company()
     with SessionLocal() as session:
-        if session.query(FiscalPeriod).filter(FiscalPeriod.company_id == 1).first():
+        if session.query(FiscalPeriod).filter(FiscalPeriod.company_id == company_id).first():
             return
         session.add(FiscalPeriod(
-            company_id=1, code="FY26-Nov", name="November 2026",
+            company_id=company_id, code="FY26-Nov", name="November 2026",
             start_date=date(2026, 11, 1), end_date=date(2026, 11, 30),
             status="closed",
         ))
         session.commit()
 
 def test_closed_period_blocks_journal_post():
-    _seed_test_company()
+    company_id = _seed_test_company()
     _seed_period()
-    r = client.post("/api/v1/auth/login", json={"company_id": 1, "username": "admin", "password": "Admin@123456"})
+    r = client.post("/api/v1/auth/login", json={"company_id": company_id, "username": "admin", "password": "Admin@123456"})
     assert r.status_code == 200
     h = {"Authorization": f"Bearer {r.json()['access_token']}"}
 
     # Create a simple journal using accounts owned by this company.
     with SessionLocal() as session:
-        accounts = session.query(Account).filter(Account.company_id == 1).order_by(Account.id).all()
+        accounts = session.query(Account).filter(Account.company_id == company_id).order_by(Account.id).all()
         debit_account, credit_account = accounts[0].id, accounts[1].id
     r = client.post("/api/v1/journal-entries", json={
-        "company_id": 1, "reference": "JV-TEST-PERIOD", "description": "Period lock test",
+        "company_id": company_id, "reference": "JV-TEST-PERIOD", "description": "Period lock test",
         "lines": [{"account_id": debit_account, "debit": 1000, "credit": 0},
                   {"account_id": credit_account, "credit": 1000}],
     }, headers=h)
@@ -75,18 +76,18 @@ def test_closed_period_blocks_journal_post():
     assert r.status_code == 409, r.text
 
 def test_change_password_and_flag():
-    _seed_test_company()
-    r = client.post("/api/v1/auth/login", json={"company_id": 1, "username": "admin", "password": "Admin@123456"})
+    company_id = _seed_test_company()
+    r = client.post("/api/v1/auth/login", json={"company_id": company_id, "username": "admin", "password": "Admin@123456"})
     assert r.status_code == 200
     assert "must_change_password" in r.json()
 
 def test_password_change_endpoint():
-    _seed_test_company()
-    r = client.post("/api/v1/auth/login", json={"company_id": 1, "username": "admin", "password": "Admin@123456"})
+    company_id = _seed_test_company()
+    r = client.post("/api/v1/auth/login", json={"company_id": company_id, "username": "admin", "password": "Admin@123456"})
     assert r.status_code == 200
     h = {"Authorization": f"Bearer {r.json()['access_token']}"}
     r2 = client.post("/api/v1/auth/change-password", json={
-        "company_id": 1,
+        "company_id": company_id,
         "username": "admin",
         "current_password": "Admin@123456",
         "new_password": "Admin@123457",

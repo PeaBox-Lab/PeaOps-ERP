@@ -30,6 +30,7 @@ from app.domain.models import (
     PostingProfile, SalesDelivery, SalesDeliveryLine, SupplierInvoiceMatch,
     SavedReport, ReportRun, DataQualityFinding, User, Role, RolePermission,
     UserRole, SecurityEvent, AuthSession, ApprovalRecord, Notification, Attachment, BankReconciliation, FixedAsset, Lead, Opportunity,
+    PipelineStage, Task,
     BillOfMaterial, BillOfMaterialLine, WorkOrder,
     Project, ProjectTask,
     MaintenanceAsset, MaintenanceWorkOrder,
@@ -1246,6 +1247,38 @@ def create_opportunity(company_id: int, title: str, amount: Decimal = Decimal("0
     o = Opportunity(company_id=company_id, title=title, amount=amount, stage=stage, probability=probability, customer_id=customer_id)
     db.add(o); db.commit(); db.refresh(o)
     return o
+
+
+@router.get("/pipeline-stages")
+def list_pipeline_stages(company_id: int = Query(...), db: Session = Depends(get_db),
+                         principal=Depends(require_permission("sales:write"))):
+    require_company_access(principal, company_id)
+    return db.scalars(select(PipelineStage).where(PipelineStage.company_id == company_id).order_by(PipelineStage.sort_order.desc())).all()
+
+
+@router.post("/pipeline-stages")
+def create_pipeline_stage(company_id: int, code: str, name: str, sort_order: int = 1, default_probability: int = 10,
+                           is_won: bool = False, is_lost: bool = False, db: Session = Depends(get_db),
+                           principal=Depends(require_permission("sales:write"))):
+    require_company_access(principal, company_id)
+    ps = PipelineStage(company_id=company_id, code=code, name=name, sort_order=sort_order,
+                       default_probability=default_probability, is_won=is_won, is_lost=is_lost)
+    db.add(ps); db.commit(); db.refresh(ps)
+    return ps
+
+
+@router.post("/tasks")
+def create_task(company_id: int, title: str, description: str = "", lead_id: int | None = None,
+                opportunity_id: int | None = None, due_date: date | None = None, estimated_hours: int = 0,
+                status: str = "open", assigned_to: str = "system",
+                completed_at: datetime | None = None, db: Session = Depends(get_db),
+                principal=Depends(require_permission("data:write"))):
+    t = Task(company_id=company_id, lead_id=lead_id, opportunity_id=opportunity_id, title=title,
+              description=description, due_date=due_date, estimated_hours=estimated_hours,
+              status=status, assigned_to=assigned_to, completed_at=completed_at)
+    db.add(t); db.commit(); db.refresh(t)
+    return t
+
 
 @router.post("/auth/login")
 def login(data:LoginRequest,db:Session=Depends(get_db)):
