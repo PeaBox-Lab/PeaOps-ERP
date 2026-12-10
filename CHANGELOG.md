@@ -1,6 +1,15 @@
 
 # Changelog
 
+## Unreleased — Phase 2B projects depth
+### Added
+- Project milestones: `project_milestones` table (migration `20261205_0026`) with create/list/update/delete endpoints (achieved stamps `achieved_at`), tenant-scoped and audited; frontend Add-milestone action on the Projects page.
+- Budget consumption in project profitability: `budget`, `cost_pct_of_budget`, `revenue_pct_of_budget` and `budget_exceeded` alongside the existing revenue/cost/margin figures.
+- Billable time → invoice draft: `POST /projects/{id}/billable-invoice` (`finance:invoice`) drafts an AR invoice from recorded billable entries (one line per entry), marks them `invoiced` with a new `invoice_id` link (migration `20261205_0026`), and 409s when nothing billable remains. Frontend Bill-time action added. Posting the draft goes through the atomic invoice-post GL flow.
+
+### Changed
+- Backend suite expanded from 199 to 202 passing tests.
+
 ## Unreleased — Phase 2B PeaWork egress allowlist & HR mutation auditing
 ### Fixed
 - PeaWork SSRF residual: bridge fetches now resolve the configured hostname and refuse non-public results (private/loopback/link-local/reserved) unless the operator allowlists the host via `PEAOPS_PEAWORK_ALLOWED_HOSTS` (exact or `*.suffix` entries — the supported path for internal compose service names); redirects are explicitly never followed. TOCTOU residual documented in `docs/INTEGRATION.md`.

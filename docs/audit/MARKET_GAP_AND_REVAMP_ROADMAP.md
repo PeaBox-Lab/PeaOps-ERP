@@ -298,6 +298,12 @@ bug fixed; legacy record-only depreciate route removed. Suite at 197 tests.
 and classify the target host (non-public refused unless allowlisted via
 `PEAOPS_PEAWORK_ALLOWED_HOSTS`), redirects disabled; HR create/update
 mutations and payroll-run deletion now audited. Suite at 199 tests.
+
+**Done later 2026-12-10 (projects depth):** project milestones
+(`20261205_0026` + CRUD endpoints, audited), budget consumption fields in
+profitability (`budget`, `cost_pct_of_budget`, `revenue_pct_of_budget`,
+`budget_exceeded`), and billable-time → invoice-draft endpoint with
+entry→invoice linkage (`invoice_id`, recorded → invoiced). Suite at 202 tests.
 1. Sweep legacy `routes.py`: per-endpoint `require_permission` +
    `require_company_access`/`entity_for_company` on every route; validate
    every foreign ID against the company (BOM, maintenance, treasury,

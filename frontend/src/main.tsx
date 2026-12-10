@@ -532,7 +532,19 @@ const M: ModuleCfg[] = [
       { key: 'end_date', label: 'End date (optional)', type: 'date' },
       { key: 'status', label: 'Status', type: 'select', def: 'planning', options: [['planning', 'Planning'], ['active', 'Active'], ['on_hold', 'On hold'], ['completed', 'Completed']] },
       { key: 'budget', label: 'Budget', type: 'number', def: '5000000', step: 'any' },
-    ] }, actions: [{ label: 'View project profitability', path: id => `/projects/${id}/profitability`, method: 'GET' }], empty: 'No projects yet.' },
+    ] }, actions: [
+      { label: 'View project profitability', path: id => `/projects/${id}/profitability`, method: 'GET' },
+      { label: 'Add milestone', permission: 'data:write', path: id => `/projects/${id}/milestones`, body: '{}', spec: { title: 'New project milestone', fields: [
+        { key: 'name', label: 'Milestone', required: true, def: 'Phase 1 sign-off' },
+        { key: 'amount', label: 'Value', type: 'number', def: '0', step: 'any' },
+        { key: 'due_date', label: 'Due date (optional)', type: 'date' },
+      ] } },
+      { label: 'Bill time to invoice', permission: 'finance:invoice', path: id => `/projects/${id}/billable-invoice`, body: '{}', spec: { title: 'Bill recorded time', query: true, fields: [
+        { key: 'customer_id', label: 'Customer ID', type: 'number', required: true, min: 1 },
+        { key: 'invoice_date', label: 'Invoice date', type: 'date', required: true, def: today() },
+        { key: 'due_date', label: 'Due date', type: 'date', required: true, def: today() },
+      ] } },
+    ], empty: 'No projects yet.' },
     { id: 'tasks', title: 'Project tasks', getPath: '/projects', post: { label: 'Add task', path: v => `/projects/${v.project_id || '1'}/tasks`, body: '{}' }, spec: { title: 'Add task to a project', fields: [
       { key: 'project_id', label: 'Project ID', type: 'number', required: true, def: '1', min: 1 },
       { key: 'name', label: 'Task', required: true, def: 'Requirements workshop' },

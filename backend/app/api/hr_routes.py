@@ -99,7 +99,7 @@ SALARY_FIELDS = ("id", "company_id", "employee_id", "effective_from", "basic", "
 CLAIM_FIELDS = ("id", "company_id", "employee_id", "claim_date", "category", "amount", "description",
                 "status", "approved_by", "approved_at")
 TIME_FIELDS = ("id", "company_id", "project_id", "employee_id", "task_id", "work_date", "hours",
-               "description", "billable", "hourly_rate", "hourly_cost", "amount", "cost", "status")
+               "description", "billable", "hourly_rate", "hourly_cost", "amount", "cost", "status", "invoice_id")
 
 
 # ---- Departments and designations ----
@@ -673,6 +673,13 @@ def project_profitability(project_id: int, db: Session = Depends(get_db), princi
     hours = sum((Decimal(e.hours) for e in entries), Decimal("0"))
     revenue = sum((Decimal(e.amount) for e in entries if e.billable), Decimal("0"))
     cost = sum((Decimal(e.cost) for e in entries), Decimal("0"))
+    budget = Decimal(project.budget or 0)
+    cost_pct = (cost / budget * Decimal("100")).quantize(Decimal("0.01")) if budget > 0 else None
+    revenue_pct = (revenue / budget * Decimal("100")).quantize(Decimal("0.01")) if budget > 0 else None
     return {"project_id": project.id, "company_id": project.company_id,
             "entries": len(entries), "hours": str(hours), "revenue": str(revenue),
-            "cost": str(cost), "margin": str(revenue - cost)}
+            "cost": str(cost), "margin": str(revenue - cost),
+            "budget": str(budget.quantize(Decimal("0.01"))),
+            "cost_pct_of_budget": str(cost_pct) if cost_pct is not None else None,
+            "revenue_pct_of_budget": str(revenue_pct) if revenue_pct is not None else None,
+            "budget_exceeded": bool(budget > 0 and cost > budget)}

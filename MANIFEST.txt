@@ -32,6 +32,7 @@
 ./backend/alembic/versions/20261205_0023_opportunity_stage.py
 ./backend/alembic/versions/20261205_0024_widen_secrets.py
 ./backend/alembic/versions/20261205_0025_audit_company.py
+./backend/alembic/versions/20261205_0026_project_milestones.py
 ./backend/app/__init__.py
 ./backend/app/api/__init__.py
 ./backend/app/api/finance_routes.py

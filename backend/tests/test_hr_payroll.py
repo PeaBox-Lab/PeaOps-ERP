@@ -285,3 +285,134 @@ def test_hr_deletes_and_payroll_generation_are_audited():
             company_id=company_id, action="generate", entity_type="hr_payroll_runs",
             entity_id=str(run.json()["id"])).one()
         assert run_event.actor == str(admin_id)
+
+
+def _create_project(company_id, headers, suffix, budget="100000"):
+    r = client.post("/api/v1/projects", json={
+        "company_id": company_id, "code": f"PRJ-{suffix}", "name": "Projects depth",
+        "start_date": str(date.today()), "status": "active", "budget": budget,
+    }, headers=headers)
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+def test_project_milestones_crud_and_tenant_scope():
+    company_id, suffix = _seed_company("MSA")
+    other_id, _ = _seed_company("MSB")
+    headers, other_headers = _auth(company_id), _auth(other_id)
+    project_id = _create_project(company_id, headers, suffix)
+
+    created = client.post(f"/api/v1/projects/{project_id}/milestones", json={
+        "name": "Phase 1 sign-off", "due_date": "2026-12-15", "amount": 25000,
+    }, headers=headers)
+    assert created.status_code == 200, created.text
+    milestone_id = created.json()["id"]
+    assert created.json()["status"] == "open"
+
+    listed = client.get(f"/api/v1/projects/{project_id}/milestones", headers=headers)
+    assert listed.status_code == 200, listed.text
+    assert any(m["id"] == milestone_id for m in listed.json())
+
+    achieved = client.patch(f"/api/v1/projects/{project_id}/milestones/{milestone_id}?status=achieved", headers=headers)
+    assert achieved.status_code == 200, achieved.text
+    assert achieved.json()["status"] == "achieved"
+    assert achieved.json()["achieved_at"]
+
+    # Cross-tenant milestone reads/writes are denied.
+    assert client.get(f"/api/v1/projects/{project_id}/milestones", headers=other_headers).status_code == 403
+    assert client.patch(f"/api/v1/projects/{project_id}/milestones/{milestone_id}?status=open", headers=other_headers).status_code == 403
+    assert client.delete(f"/api/v1/projects/{project_id}/milestones/{milestone_id}", headers=other_headers).status_code == 403
+
+    deleted = client.delete(f"/api/v1/projects/{project_id}/milestones/{milestone_id}", headers=headers)
+    assert deleted.status_code == 200, deleted.text
+    assert client.get(f"/api/v1/projects/{project_id}/milestones", headers=headers).json() == []
+
+
+def test_project_profitability_includes_budget_consumption():
+    company_id, suffix = _seed_company("PRBUD")
+    headers = _auth(company_id)
+    project_id = _create_project(company_id, headers, suffix, budget="10000")
+    employee = client.post("/api/v1/hr/employees", json={
+        "company_id": company_id, "employee_code": f"EMP-{suffix}", "first_name": "Nikhil",
+        "joining_date": str(date.today()),
+    }, headers=headers).json()
+
+    entry = client.post(f"/api/v1/projects/{project_id}/time-entries", json={
+        "company_id": company_id, "project_id": project_id, "employee_id": employee["id"],
+        "work_date": str(date.today()), "hours": 10, "billable": True,
+        "hourly_rate": 1200, "hourly_cost": 480, "description": "Build work",
+    }, headers=headers)
+    assert entry.status_code == 200, entry.text
+
+    profit = client.get(f"/api/v1/projects/{project_id}/profitability", headers=headers)
+    assert profit.status_code == 200, profit.text
+    data = profit.json()
+    assert data["budget"] == "10000.00"
+    assert data["revenue"] == "12000.00"
+    assert data["cost"] == "4800.00"
+    assert data["cost_pct_of_budget"] == "48.00"
+    assert data["revenue_pct_of_budget"] == "120.00"
+    assert data["budget_exceeded"] is False
+
+    client.post(f"/api/v1/projects/{project_id}/time-entries", json={
+        "company_id": company_id, "project_id": project_id, "employee_id": employee["id"],
+        "work_date": str(date.today()), "hours": 20, "billable": False,
+        "hourly_rate": 0, "hourly_cost": 480, "description": "Rework",
+    }, headers=headers)
+    data = client.get(f"/api/v1/projects/{project_id}/profitability", headers=headers).json()
+    assert data["budget_exceeded"] is True
+
+
+def test_billable_time_to_invoice_draft():
+    from app.domain.models import Invoice, Party
+
+    company_id, suffix = _seed_company("BILL")
+    other_id, _ = _seed_company("BILLB")
+    headers, other_headers = _auth(company_id), _auth(other_id)
+    project_id = _create_project(company_id, headers, suffix)
+    employee = client.post("/api/v1/hr/employees", json={
+        "company_id": company_id, "employee_code": f"EMP-{suffix}", "first_name": "Sara",
+        "joining_date": str(date.today()),
+    }, headers=headers).json()
+    with SessionLocal() as db:
+        from app.domain.models import NumberSequence
+        db.add(NumberSequence(company_id=company_id, document_type="ar_invoice", prefix="INV", next_number=1, padding=5))
+        customer = Party(company_id=company_id, party_type="customer", code=f"CUST-{suffix}", name="Client Co")
+        db.add(customer); db.commit()
+        customer_id = customer.id
+
+    def _entry(hours, rate, cost, billable=True):
+        r = client.post(f"/api/v1/projects/{project_id}/time-entries", json={
+            "company_id": company_id, "project_id": project_id, "employee_id": employee["id"],
+            "work_date": str(date.today()), "hours": hours, "billable": billable,
+            "hourly_rate": rate, "hourly_cost": cost, "description": "Work",
+        }, headers=headers)
+        assert r.status_code == 200, r.text
+        return r.json()["id"]
+
+    e1 = _entry(10, 1200, 480)          # 12000 billable
+    e2 = _entry(5, 1000, 400)           # 5000 billable
+    e3 = _entry(8, 900, 300, billable=False)  # excluded
+
+    # Cross-tenant billing attempt is denied.
+    params = f"customer_id={customer_id}&invoice_date={date.today()}&due_date={date.today()}"
+    assert client.post(f"/api/v1/projects/{project_id}/billable-invoice?{params}", headers=other_headers).status_code == 403
+
+    billed = client.post(f"/api/v1/projects/{project_id}/billable-invoice?{params}", headers=headers)
+    assert billed.status_code == 200, billed.text
+    invoice = billed.json()
+    assert invoice["status"] == "draft"
+    assert invoice["entries_count"] == 2
+    assert invoice["total_amount"] == "17000.00"
+
+    entries = client.get(f"/api/v1/projects/{project_id}/time-entries", headers=headers).json()
+    by_id = {e["id"]: e for e in entries}
+    assert by_id[e1]["status"] == "invoiced" and by_id[e1]["invoice_id"] == invoice["id"]
+    assert by_id[e2]["status"] == "invoiced"
+    assert by_id[e3]["status"] == "recorded"
+
+    # Nothing billable remains -> 409, and no second invoice is created.
+    again = client.post(f"/api/v1/projects/{project_id}/billable-invoice?{params}", headers=headers)
+    assert again.status_code == 409, again.text
+    with SessionLocal() as db:
+        assert db.query(Invoice).filter_by(company_id=company_id).count() == 1

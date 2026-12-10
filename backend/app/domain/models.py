@@ -1171,6 +1171,19 @@ class ProjectTask(Base):
     project: Mapped[Project] = relationship(back_populates="tasks")
 
 
+class ProjectMilestone(Base):
+    __tablename__ = "project_milestones"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    status: Mapped[str] = mapped_column(String(20), default="open", index=True)
+    achieved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class MaintenanceAsset(Base):
     __tablename__ = "maintenance_assets"
     __table_args__ = (UniqueConstraint("company_id", "code", name="uq_asset_company_code"),)
@@ -1416,4 +1429,5 @@ class ProjectTimeEntry(Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
     cost: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
+    invoice_id: Mapped[int | None] = mapped_column(ForeignKey("invoices.id", ondelete="SET NULL"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

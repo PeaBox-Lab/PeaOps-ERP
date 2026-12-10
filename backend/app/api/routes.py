@@ -35,7 +35,7 @@ from app.domain.models import (
     UserRole, SecurityEvent, AuthSession, ApprovalRecord, Notification, Attachment, BankReconciliation, FixedAsset, Lead, Opportunity,
     PipelineStage, Task,
     BillOfMaterial, BillOfMaterialLine, WorkOrder,
-    Project, ProjectTask,
+    Project, ProjectTask, ProjectMilestone, ProjectTimeEntry,
     MaintenanceAsset, MaintenanceWorkOrder,
     LedgerConsolidation, TreasuryAccount, LandedCost, Tenant, SmtpSetting,
     Group, GroupCompany, GroupMember, SsoSetting
@@ -51,7 +51,7 @@ from .schemas import (
     SavedReportCreate, ReportRunCreate, UserCreate, LoginRequest, RoleCreate,
     UserRoleAssignment, RefreshRequest, LogoutRequest, ApprovalCreate, ApprovalDecision, ChangePasswordRequest, SendInvoiceEmailRequest, SmtpSettingCreate, ItemCreate, ItemUpdate, WarehouseCreate, WarehouseUpdate,
     BillOfMaterialCreate, BillOfMaterialLineCreate, WorkOrderCreate,
-    ProjectCreate, ProjectTaskCreate,
+    ProjectCreate, ProjectTaskCreate, ProjectMilestoneCreate,
     MaintenanceAssetCreate, MaintenanceWorkOrderCreate,
     LedgerConsolidationCreate, TreasuryAccountCreate, LandedCostCreate, TenantCreate, SsoSettingCreate
 )
@@ -2167,6 +2167,100 @@ def create_project_task(project_id: int, data: ProjectTaskCreate, db: Session = 
                        estimated_hours=data.estimated_hours, actual_hours=data.actual_hours)
     db.add(task); db.commit(); db.refresh(task)
     return task
+
+
+@router.get("/projects/{project_id}/milestones")
+def list_project_milestones(project_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    project = entity_for_company(db, Project, project_id, principal, "Project")
+    return db.scalars(select(ProjectMilestone).where(
+        ProjectMilestone.project_id == project.id).order_by(ProjectMilestone.due_date, ProjectMilestone.id)).all()
+
+
+@router.post("/projects/{project_id}/milestones")
+def create_project_milestone(project_id: int, data: ProjectMilestoneCreate, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
+    project = entity_for_company(db, Project, project_id, principal, "Project")
+    obj = ProjectMilestone(company_id=project.company_id, project_id=project.id, name=data.name,
+                           due_date=data.due_date, amount=data.amount)
+    db.add(obj); db.flush()
+    audit(db, "create", "project_milestone", obj.id, obj.name, actor=str(principal["sub"]), company_id=project.company_id)
+    db.commit(); db.refresh(obj)
+    return obj
+
+
+@router.patch("/projects/{project_id}/milestones/{milestone_id}")
+def update_project_milestone(project_id: int, milestone_id: int, name: str | None = None,
+                             due_date: date | None = None, amount: Decimal | None = None,
+                             status: str | None = None,
+                             db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
+    project = entity_for_company(db, Project, project_id, principal, "Project")
+    obj = db.get(ProjectMilestone, milestone_id)
+    if not obj or obj.project_id != project.id or obj.company_id != project.company_id:
+        raise HTTPException(404, "Milestone not found for project")
+    if name is not None: obj.name = name
+    if due_date is not None: obj.due_date = due_date
+    if amount is not None: obj.amount = amount
+    if status is not None:
+        if status not in {"open", "achieved", "cancelled"}:
+            raise HTTPException(400, "Invalid milestone status")
+        obj.status = status
+        obj.achieved_at = utcnow() if status == "achieved" else None
+    audit(db, "update", "project_milestone", obj.id, obj.name, actor=str(principal["sub"]), company_id=obj.company_id)
+    db.commit(); db.refresh(obj)
+    return obj
+
+
+@router.delete("/projects/{project_id}/milestones/{milestone_id}")
+def delete_project_milestone(project_id: int, milestone_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
+    project = entity_for_company(db, Project, project_id, principal, "Project")
+    obj = db.get(ProjectMilestone, milestone_id)
+    if not obj or obj.project_id != project.id or obj.company_id != project.company_id:
+        raise HTTPException(404, "Milestone not found for project")
+    db.delete(obj)
+    audit(db, "delete", "project_milestone", milestone_id, obj.name, actor=str(principal["sub"]), company_id=obj.company_id)
+    db.commit()
+    return {"deleted": True, "id": milestone_id}
+
+
+@router.post("/projects/{project_id}/billable-invoice")
+def bill_project_time(project_id: int, customer_id: int, invoice_date: date, due_date: date,
+                      db: Session = Depends(get_db), principal=Depends(require_permission("finance:invoice"))):
+    """Draft an AR invoice from recorded billable time entries.
+
+    Entries move recorded -> invoiced and link to the new invoice; a later
+    POST /invoices/{id}/post posts the GL journal atomically (Phase 2B).
+    """
+    project = entity_for_company(db, Project, project_id, principal, "Project")
+    if due_date < invoice_date:
+        raise HTTPException(400, "due_date cannot precede invoice_date")
+    customer = db.get(Party, customer_id)
+    if not customer or customer.company_id != project.company_id or customer.party_type != "customer":
+        raise HTTPException(404, "Customer not found for company")
+    entries = db.scalars(select(ProjectTimeEntry).where(
+        ProjectTimeEntry.company_id == project.company_id,
+        ProjectTimeEntry.project_id == project.id,
+        ProjectTimeEntry.billable.is_(True),
+        ProjectTimeEntry.status == "recorded").order_by(ProjectTimeEntry.work_date, ProjectTimeEntry.id)).all()
+    if not entries:
+        raise HTTPException(409, "No recorded billable time entries to invoice")
+    total = sum((Decimal(e.amount) for e in entries), Decimal("0"))
+    if total <= 0:
+        raise HTTPException(409, "Billable time total must be greater than zero")
+    company = db.get(Company, project.company_id)
+    number = next_number(db, project.company_id, "ar_invoice")
+    invoice = Invoice(company_id=project.company_id, party_id=customer.id, invoice_type="ar",
+                      number=number, invoice_date=invoice_date, due_date=due_date,
+                      currency=company.base_currency if company else "INR",
+                      description=f"Billable time for project {project.code}")
+    invoice.lines = [InvoiceLine(
+        description=f"{e.work_date} — {e.hours}h" + (f" ({e.description})" if e.description else ""),
+        quantity=e.hours, unit_price=e.hourly_rate, tax_rate=Decimal("0")) for e in entries]
+    invoice.recalculate()
+    db.add(invoice); db.flush()
+    for entry in entries:
+        entry.status = "invoiced"; entry.invoice_id = invoice.id
+    audit(db, "create", "ar_invoice", invoice.id, invoice.number, actor=str(principal["sub"]), company_id=project.company_id)
+    db.commit(); db.refresh(invoice)
+    return invoice_view(invoice) | {"journal_entry_id": None, "entries_count": len(entries), "project_id": project.id}
 
 # --- Maintenance / Assets ---
 @router.get("/maintenance-assets")
