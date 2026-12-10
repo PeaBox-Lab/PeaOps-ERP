@@ -1,6 +1,14 @@
 
 # Changelog
 
+## Unreleased — Phase 2B audit-actor threading
+### Fixed
+- Audit trail attribution: `AuditEvent` now records the acting user and company (`company_id` added by migration `20261205_0025`) at every `audit()`/`_audit()` call site in routes, finance and PeaWork modules — including auto-posted journals, which thread the actor through `_post_journal`/`_post_source_journal`. Previously every row defaulted to actor `system` with no tenant scope.
+- HR mutations: hard deletes (via `_delete`), payroll generation, and leave/expense approvals now write audit events with actor + company. HR creates/patches remain unaudited (tracked in the roadmap).
+
+### Changed
+- Backend suite expanded from 191 to 193 passing tests.
+
 ## Unreleased — Phase 2B secrets encryption & rate-limit expansion
 ### Fixed
 - Secrets at rest: SMTP password, SSO client secret and MFA TOTP secrets are now Fernet-encrypted under a key derived from `PEAOPS_SECRET_KEY` (`app/security/secretbox.py`, `enc:v1:` prefix, legacy plaintext rows still readable and upgraded on next save). Migration `20261205_0024` widens the affected columns. Note: rotating `PEAOPS_SECRET_KEY` makes stored secrets undecryptable — treat it as a credential-rotation event.

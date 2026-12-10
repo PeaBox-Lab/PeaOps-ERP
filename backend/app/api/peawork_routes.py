@@ -209,7 +209,7 @@ def _event_view(event: IntegrationEvent, replay: bool = False) -> dict[str, Any]
 
 
 def _post_payroll_bundle(db: Session, connection: PeaworkConnection, run_raw: dict[str, Any],
-                         export_raw: dict[str, Any], posting_date: date | None) -> dict[str, Any]:
+                         export_raw: dict[str, Any], posting_date: date | None, actor: str = "system") -> dict[str, Any]:
     if not connection.active:
         raise HTTPException(409, "PeaWork connection is inactive")
     try:
@@ -254,7 +254,7 @@ def _post_payroll_bundle(db: Session, connection: PeaworkConnection, run_raw: di
     entry = _post_source_journal(
         db, connection.company_id, at_date,
         f"PAYROLL-{run['name'][:40]}", f"PeaWork payroll run {run['name']}",
-        debits, credits, source_type=SOURCE_TYPE, source_id=run["id"],
+        debits, credits, source_type=SOURCE_TYPE, source_id=run["id"], actor=actor,
     )
     if entry is None:
         raise HTTPException(409, "Payroll run was claimed by a concurrent integration; retry after it completes")
@@ -267,14 +267,14 @@ def _post_payroll_bundle(db: Session, connection: PeaworkConnection, run_raw: di
     event.details = details
     event.completed_at = utcnow()
     connection.last_success_at = utcnow()
-    _audit(db, "import_payroll", SOURCE_TYPE, run["id"], f"journal_entry={journal_id}")
+    _audit(db, "import_payroll", SOURCE_TYPE, run["id"], f"journal_entry={journal_id}", actor=actor, company_id=connection.company_id)
     db.commit()
     db.refresh(event)
     return _event_view(event)
 
 
 def _post_claim_bundle(db: Session, connection: PeaworkConnection, claim_raw: dict[str, Any],
-                       posting_date: date | None) -> dict[str, Any]:
+                       posting_date: date | None, actor: str = "system") -> dict[str, Any]:
     if not connection.active:
         raise HTTPException(409, "PeaWork connection is inactive")
     source_org = str(claim_raw.get("org_id") or "").strip()
@@ -321,7 +321,7 @@ def _post_claim_bundle(db: Session, connection: PeaworkConnection, claim_raw: di
         f"PeaWork expense claim {claim.title}",
         [(expense_id, claim.amount, f"PeaWork expense: {claim.category}")],
         [(clearing_id, claim.amount, f"PeaWork reimbursement: claim {claim.claim_id}")],
-        source_type=CLAIM_SOURCE_TYPE, source_id=claim.claim_id,
+        source_type=CLAIM_SOURCE_TYPE, source_id=claim.claim_id, actor=actor,
     )
     if entry is None:
         raise HTTPException(409, "Expense claim was claimed by a concurrent integration; retry after it completes")
@@ -333,7 +333,7 @@ def _post_claim_bundle(db: Session, connection: PeaworkConnection, claim_raw: di
     event.details = details
     event.completed_at = utcnow()
     connection.last_success_at = utcnow()
-    _audit(db, "import_expense_claim", CLAIM_SOURCE_TYPE, claim.claim_id, f"journal_entry={entry.id}")
+    _audit(db, "import_expense_claim", CLAIM_SOURCE_TYPE, claim.claim_id, f"journal_entry={entry.id}", actor=actor, company_id=connection.company_id)
     db.commit()
     db.refresh(event)
     return _event_view(event)
@@ -420,7 +420,7 @@ def pull_payroll_run(data: PullIn, db: Session = Depends(get_db),
     if not run:
         raise HTTPException(404, "Payroll run was not found in PeaWork")
     export = _fetch_json(connection, f"/api/v1/payroll-runs/{quote(run_id, safe='')}/accounting-export")
-    return _post_payroll_bundle(db, connection, run, export, data.posting_date)
+    return _post_payroll_bundle(db, connection, run, export, data.posting_date, actor=str(principal["sub"]))
 
 
 @router.post("/payroll-runs/import")
@@ -429,7 +429,7 @@ def import_payroll_run(data: ImportIn, db: Session = Depends(get_db),
                        _finance=Depends(require_permission("finance:post"))):
     company_id = require_company_access(principal, data.company_id)
     connection = _get_connection(db, company_id)
-    return _post_payroll_bundle(db, connection, data.run, data.export, data.posting_date)
+    return _post_payroll_bundle(db, connection, data.run, data.export, data.posting_date, actor=str(principal["sub"]))
 
 
 @router.get("/payroll-runs")
@@ -497,7 +497,7 @@ def pull_expense_claim(data: ClaimPullIn, db: Session = Depends(get_db),
     claim = _fetch_json(connection, f"/api/v2/expense_claims/{quote(claim_id, safe='')}")
     if not isinstance(claim, dict):
         raise HTTPException(502, "PeaWork expense-claim response is not an object")
-    return _post_claim_bundle(db, connection, claim, data.posting_date)
+    return _post_claim_bundle(db, connection, claim, data.posting_date, actor=str(principal["sub"]))
 
 
 @router.post("/expense-claims/import")
@@ -506,7 +506,7 @@ def import_expense_claim(data: ClaimImportIn, db: Session = Depends(get_db),
                          _finance=Depends(require_permission("finance:post"))):
     company_id = require_company_access(principal, data.company_id)
     connection = _get_connection(db, company_id)
-    return _post_claim_bundle(db, connection, data.claim, data.posting_date)
+    return _post_claim_bundle(db, connection, data.claim, data.posting_date, actor=str(principal["sub"]))
 
 
 @router.get("/expense-claims")

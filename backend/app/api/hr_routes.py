@@ -18,7 +18,7 @@ from app.core.timeutil import utcnow
 from app.domain.models import (
     Company, Department, Designation, Employee, Attendance, LeaveBalance,
     LeaveRequest, SalaryStructure, PayrollRun, Payslip, ExpenseClaim,
-    Project, ProjectTask, ProjectTimeEntry,
+    Project, ProjectTask, ProjectTimeEntry, AuditEvent,
 )
 from app.domain.payroll_rules import calculate_payslip, leave_days
 from app.security.service import require_permission
@@ -68,10 +68,20 @@ def _patch(obj, data: EntityPatch, allowed: set[str]):
     return updates
 
 
-def _delete(db: Session, obj):
+def _audit_hr(db: Session, principal: dict, action: str, entity_type: str, entity_id: int | str,
+              details: str = "", company_id: int | None = None) -> None:
+    db.add(AuditEvent(company_id=company_id, actor=str(principal["sub"]), action=action,
+                      entity_type=entity_type, entity_id=str(entity_id), details=details))
+
+
+def _delete(db: Session, obj, principal: dict):
+    company_id = getattr(obj, "company_id", None)
+    entity_type = obj.__class__.__tablename__
+    entity_id = obj.id
     db.delete(obj)
+    _audit_hr(db, principal, "delete", entity_type, entity_id, company_id=company_id)
     _commit(db)
-    return {"deleted": True, "id": obj.id}
+    return {"deleted": True, "id": entity_id}
 
 
 DEPARTMENT_FIELDS = ("id", "company_id", "code", "name", "parent_department_id", "active")
@@ -128,7 +138,7 @@ def update_department(department_id: int, data: EntityPatch, db: Session = Depen
 @router.delete("/hr/departments/{department_id}")
 def delete_department(department_id: int, db: Session = Depends(get_db),
                       principal=Depends(require_permission("hr:write"))):
-    return _delete(db, entity_for_company(db, Department, department_id, principal, "Department"))
+    return _delete(db, entity_for_company(db, Department, department_id, principal, "Department"), principal)
 
 
 @router.get("/hr/designations")
@@ -158,7 +168,7 @@ def update_designation(designation_id: int, data: EntityPatch, db: Session = Dep
 @router.delete("/hr/designations/{designation_id}")
 def delete_designation(designation_id: int, db: Session = Depends(get_db),
                        principal=Depends(require_permission("hr:write"))):
-    return _delete(db, entity_for_company(db, Designation, designation_id, principal, "Designation"))
+    return _delete(db, entity_for_company(db, Designation, designation_id, principal, "Designation"), principal)
 
 
 # ---- Employees ----
@@ -207,7 +217,7 @@ def update_employee(employee_id: int, data: EmployeeUpdate, db: Session = Depend
 @router.delete("/hr/employees/{employee_id}")
 def delete_employee(employee_id: int, db: Session = Depends(get_db),
                     principal=Depends(require_permission("hr:write"))):
-    return _delete(db, entity_for_company(db, Employee, employee_id, principal, "Employee"))
+    return _delete(db, entity_for_company(db, Employee, employee_id, principal, "Employee"), principal)
 
 
 # ---- Attendance ----
@@ -253,7 +263,7 @@ def update_attendance(attendance_id: int, data: EntityPatch, db: Session = Depen
 @router.delete("/hr/attendance/{attendance_id}")
 def delete_attendance(attendance_id: int, db: Session = Depends(get_db),
                       principal=Depends(require_permission("hr:write"))):
-    return _delete(db, entity_for_company(db, Attendance, attendance_id, principal, "Attendance"))
+    return _delete(db, entity_for_company(db, Attendance, attendance_id, principal, "Attendance"), principal)
 
 
 # ---- Leave management ----
@@ -287,7 +297,7 @@ def update_leave_balance(balance_id: int, data: EntityPatch, db: Session = Depen
 @router.delete("/hr/leave-balances/{balance_id}")
 def delete_leave_balance(balance_id: int, db: Session = Depends(get_db),
                          principal=Depends(require_permission("hr:write"))):
-    return _delete(db, entity_for_company(db, LeaveBalance, balance_id, principal, "Leave balance"))
+    return _delete(db, entity_for_company(db, LeaveBalance, balance_id, principal, "Leave balance"), principal)
 
 
 @router.get("/hr/leave-requests")
@@ -318,7 +328,7 @@ def delete_leave_request(request_id: int, db: Session = Depends(get_db),
     obj = entity_for_company(db, LeaveRequest, request_id, principal, "Leave request")
     if obj.status != "pending":
         raise HTTPException(409, "Only pending leave requests can be deleted")
-    return _delete(db, obj)
+    return _delete(db, obj, principal)
 
 
 @router.post("/hr/leave-requests/{request_id}/approve")
@@ -347,6 +357,7 @@ def approve_leave(request_id: int, data: LeaveDecision, db: Session = Depends(ge
         obj.status = "rejected"
     obj.approved_by = str(principal["sub"])
     obj.decided_at = utcnow()
+    _audit_hr(db, principal, "approve" if data.approved else "reject", "leave_requests", obj.id, company_id=obj.company_id)
     _commit(db); db.refresh(obj)
     return _dict(obj, LEAVE_REQUEST_FIELDS)
 
@@ -389,7 +400,7 @@ def update_salary_structure(structure_id: int, data: EntityPatch, db: Session = 
 @router.delete("/hr/salary-structures/{structure_id}")
 def delete_salary_structure(structure_id: int, db: Session = Depends(get_db),
                             principal=Depends(require_permission("hr:write"))):
-    return _delete(db, entity_for_company(db, SalaryStructure, structure_id, principal, "Salary structure"))
+    return _delete(db, entity_for_company(db, SalaryStructure, structure_id, principal, "Salary structure"), principal)
 
 
 @router.get("/payroll/runs")
@@ -440,6 +451,7 @@ def generate_payroll(data: PayrollRunCreate, db: Session = Depends(get_db), prin
     run.total_gross = totals["gross"]
     run.total_deductions = totals["deductions"]
     run.total_net = totals["net"]
+    _audit_hr(db, principal, "generate", "payroll_run", run.id, f"employees={count}", company_id=data.company_id)
     _commit(db); db.refresh(run)
     return _dict(run, ("id", "company_id", "period_start", "period_end", "period_label", "status",
                        "employee_count", "total_gross", "total_deductions", "total_net"))
@@ -483,7 +495,7 @@ def get_payslip(payslip_id: int, db: Session = Depends(get_db), principal=Depend
 @router.delete("/payroll/payslips/{payslip_id}")
 def delete_payslip(payslip_id: int, db: Session = Depends(get_db),
                    principal=Depends(require_permission("payroll:run"))):
-    return _delete(db, entity_for_company(db, Payslip, payslip_id, principal, "Payslip"))
+    return _delete(db, entity_for_company(db, Payslip, payslip_id, principal, "Payslip"), principal)
 
 
 @router.delete("/payroll/runs/{run_id}")
@@ -535,7 +547,7 @@ def delete_expense_claim(claim_id: int, db: Session = Depends(get_db),
     obj = entity_for_company(db, ExpenseClaim, claim_id, principal, "Expense claim")
     if obj.status != "pending":
         raise HTTPException(409, "Only pending expense claims can be deleted")
-    return _delete(db, obj)
+    return _delete(db, obj, principal)
 
 
 @router.post("/hr/expense-claims/{claim_id}/approve")
@@ -547,6 +559,7 @@ def approve_expense_claim(claim_id: int, data: ExpenseClaimDecision, db: Session
     obj.status = "approved" if data.approved else "rejected"
     obj.approved_by = str(principal["sub"])
     obj.approved_at = utcnow()
+    _audit_hr(db, principal, "approve" if data.approved else "reject", "expense_claims", obj.id, company_id=obj.company_id)
     _commit(db); db.refresh(obj)
     return _dict(obj, CLAIM_FIELDS)
 
@@ -620,7 +633,7 @@ def delete_time_entry(project_id: int, entry_id: int, db: Session = Depends(get_
     obj = entity_for_company(db, ProjectTimeEntry, entry_id, principal, "Time entry")
     if obj.project_id != project.id or obj.company_id != project.company_id:
         raise HTTPException(404, "Time entry not found for project")
-    return _delete(db, obj)
+    return _delete(db, obj, principal)
 
 
 @router.get("/projects/{project_id}/profitability")

@@ -153,8 +153,8 @@ def _money(value: Decimal | int | str | None) -> Decimal:
     return (Decimal(value or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
-def _audit(db: Session, action: str, entity_type: str, entity_id: int | str, details: str = "") -> None:
-    db.add(AuditEvent(action=action, entity_type=entity_type, entity_id=str(entity_id), details=details))
+def _audit(db: Session, action: str, entity_type: str, entity_id: int | str, details: str = "", actor: str = "system", company_id: int | None = None) -> None:
+    db.add(AuditEvent(company_id=company_id, actor=actor, action=action, entity_type=entity_type, entity_id=str(entity_id), details=details))
 
 
 def _require_open_period(db: Session, company_id: int, at_date: date) -> None:
@@ -203,7 +203,7 @@ def _link_document(db: Session, company_id: int, source_type: str, source_id: st
 def _post_journal(db: Session, company_id: int, posting_date: date, reference: str, description: str,
                   debits: list[tuple[int, Decimal, str]], credits: list[tuple[int, Decimal, str]],
                   *, source_type: str | None = None, source_id: str | None = None,
-                  reversal_of_id: int | None = None) -> JournalEntry:
+                  reversal_of_id: int | None = None, actor: str = "system") -> JournalEntry:
     total_debit = sum((_money(amount) for _, amount, _ in debits), ZERO)
     total_credit = sum((_money(amount) for _, amount, _ in credits), ZERO)
     if total_debit <= ZERO or abs(total_debit - total_credit) > Decimal("0.01"):
@@ -222,14 +222,14 @@ def _post_journal(db: Session, company_id: int, posting_date: date, reference: s
     entry.assert_balanced()
     db.add(entry)
     db.flush()
-    _audit(db, "auto_post", source_type or "journal_entry", entry.id, reference)
+    _audit(db, "auto_post", source_type or "journal_entry", entry.id, reference, actor=actor, company_id=company_id)
     return entry
 
 
 def _post_source_journal(db: Session, company_id: int, posting_date: date, reference: str, description: str,
                          debits: list[tuple[int, Decimal, str]], credits: list[tuple[int, Decimal, str]],
                          *, source_type: str, source_id: str, relationship: str = "posts",
-                         reversal_of_id: int | None = None) -> JournalEntry | None:
+                         reversal_of_id: int | None = None, actor: str = "system") -> JournalEntry | None:
     """Post a generated journal and its link atomically.
 
     The unique index on ``journal_entries(company_id, source_type, source_id)``
@@ -240,7 +240,7 @@ def _post_source_journal(db: Session, company_id: int, posting_date: date, refer
         with db.begin_nested():
             entry = _post_journal(db, company_id, posting_date, reference, description, debits, credits,
                                   source_type=source_type, source_id=source_id,
-                                  reversal_of_id=reversal_of_id)
+                                  reversal_of_id=reversal_of_id, actor=actor)
             _link_document(db, company_id, source_type, source_id, "journal_entry", str(entry.id), relationship)
     except IntegrityError:
         return None
@@ -260,7 +260,7 @@ def _reverse_journal(db: Session, entry_id: int, principal: dict, reversal_date:
     reversal = _post_source_journal(db, entry.company_id, reversal_date, f"REV-{entry.reference[:45]}",
                                     f"Reversal of journal {entry.id}", debits, credits,
                                     source_type="reversal", source_id=str(entry.id),
-                                    reversal_of_id=entry.id)
+                                    reversal_of_id=entry.id, actor=str(principal["sub"]))
     if reversal is None:
         raise HTTPException(409, "Journal entry is already reversed")
     entry.status = "reversed"
@@ -324,7 +324,7 @@ def create_currency(data: CurrencyIn, db: Session = Depends(get_db),
         raise HTTPException(409, f"Currency {code} already exists")
     obj = Currency(company_id=data.company_id, code=code, name=data.name.strip(),
                    symbol=data.symbol, decimal_places=data.decimal_places)
-    db.add(obj); db.flush(); _audit(db, "create", "currency", obj.id, code)
+    db.add(obj); db.flush(); _audit(db, "create", "currency", obj.id, code, actor=str(principal["sub"]), company_id=data.company_id)
     db.commit(); db.refresh(obj)
     return _currency_view(obj)
 
@@ -353,7 +353,7 @@ def create_exchange_rate(data: ExchangeRateIn, db: Session = Depends(get_db),
         return _rate_view(existing)
     obj = ExchangeRate(company_id=data.company_id, from_currency=from_code, to_currency=to_code,
                        rate=data.rate, effective_date=data.effective_date, source=data.source)
-    db.add(obj); db.flush(); _audit(db, "create", "exchange_rate", obj.id, f"{from_code}/{to_code}")
+    db.add(obj); db.flush(); _audit(db, "create", "exchange_rate", obj.id, f"{from_code}/{to_code}", actor=str(principal["sub"]), company_id=data.company_id)
     db.commit(); db.refresh(obj)
     return _rate_view(obj)
 
@@ -427,7 +427,7 @@ def revalue_foreign_currency(data: RevalueIn, db: Session = Depends(get_db),
         entry = _post_source_journal(db, data.company_id, data.as_of, f"FX-{invoice.number[:45]}",
                                      f"FX revaluation of {invoice.number}", debits, credits,
                                      source_type="fx_revaluation", source_id=marker,
-                                     relationship="revalues")
+                                     relationship="revalues", actor=str(principal["sub"]))
         if entry is None:
             continue
         posted.append({"invoice_id": invoice.id, "journal_entry_id": entry.id, "adjustment": str(delta)})
@@ -451,7 +451,7 @@ def create_budget(data: BudgetIn, db: Session = Depends(get_db),
     obj = Budget(company_id=data.company_id, name=data.name.strip(), account_id=data.account_id,
                  cost_center=data.cost_center, period_start=data.period_start, period_end=data.period_end,
                  amount=data.amount, alert_threshold=data.alert_threshold)
-    db.add(obj); db.flush(); _audit(db, "create", "budget", obj.id, obj.name)
+    db.add(obj); db.flush(); _audit(db, "create", "budget", obj.id, obj.name, actor=str(principal["sub"]), company_id=data.company_id)
     db.commit(); db.refresh(obj)
     return _budget_view(obj)
 
@@ -510,7 +510,7 @@ def create_statement_line(data: StatementLineIn, db: Session = Depends(get_db),
                             statement_date=data.statement_date, description=data.description.strip(),
                             reference=data.reference, amount=data.amount, direction=data.direction,
                             currency=data.currency.upper())
-    db.add(obj); db.flush(); _audit(db, "import", "bank_statement_line", obj.id, obj.description)
+    db.add(obj); db.flush(); _audit(db, "import", "bank_statement_line", obj.id, obj.description, actor=str(principal["sub"]), company_id=data.company_id)
     db.commit(); db.refresh(obj)
     return _line_view(obj)
 
@@ -616,7 +616,7 @@ def auto_match_bank(recon_id: int, data: AutoMatchIn, db: Session = Depends(get_
                 debits, credits = [(clearing_id, amount, line.description)], [(bank_gl, amount, line.description)]
             entry = _post_source_journal(db, recon.company_id, line.statement_date,
                                          f"BST-{line.id}", f"Bank statement: {line.description}",
-                                         debits, credits, source_type="bank_statement", source_id=str(line.id))
+                                         debits, credits, source_type="bank_statement", source_id=str(line.id), actor=str(principal["sub"]))
             if entry is None:
                 continue
             line.matched_journal_id = entry.id
@@ -624,7 +624,7 @@ def auto_match_bank(recon_id: int, data: AutoMatchIn, db: Session = Depends(get_
             line.matched_at = utcnow()
             line.confidence = 0
     recon.status = "reconciled" if all(line.status == "matched" for line in lines) else "in_review"
-    _audit(db, "auto_match", "bank_reconciliation", recon.id, f"matched={matched}; auto_posted={len(remaining) if data.auto_post_unmatched else 0}")
+    _audit(db, "auto_match", "bank_reconciliation", recon.id, f"matched={matched}; auto_posted={len(remaining) if data.auto_post_unmatched else 0}", actor=str(principal["sub"]), company_id=recon.company_id)
     db.commit()
     return {"reconciliation_id": recon.id, "matched": matched, "auto_posted": len(remaining) if data.auto_post_unmatched else 0,
             **_reconciliation_summary(db, recon)}
@@ -655,7 +655,7 @@ def create_note(data: NoteIn, db: Session = Depends(get_db),
     obj = CreditDebitNote(company_id=data.company_id, source_invoice_id=data.source_invoice_id,
                           note_type=data.note_type, number=number, note_date=data.note_date,
                           amount=data.amount, reason=data.reason)
-    db.add(obj); db.flush(); _audit(db, "create", "credit_debit_note", obj.id, number)
+    db.add(obj); db.flush(); _audit(db, "create", "credit_debit_note", obj.id, number, actor=str(principal["sub"]), company_id=data.company_id)
     db.commit(); db.refresh(obj)
     return _note_view(obj)
 
@@ -686,12 +686,12 @@ def post_note(note_id: int, data: NotePostIn, db: Session = Depends(get_db),
         debits, credits = [(ar_id, amount, f"Debit note {note.number}")], [(revenue_id, amount, f"Debit note {note.number}")]
     entry = _post_source_journal(db, note.company_id, note.note_date, f"CN-{note.number[:50]}",
                                  note.reason or note.number, debits, credits,
-                                 source_type=f"{note.note_type}_note", source_id=str(note.id))
+                                 source_type=f"{note.note_type}_note", source_id=str(note.id), actor=str(principal["sub"]))
     if entry is None:
         raise HTTPException(409, "Note is already posted")
     note.status = "posted"
     note.journal_entry_id = entry.id
-    _audit(db, "post", "credit_debit_note", note.id, note.number)
+    _audit(db, "post", "credit_debit_note", note.id, note.number, actor=str(principal["sub"]), company_id=note.company_id)
     db.commit()
     return {**_note_view(note), "journal_entry_id": entry.id}
 
@@ -706,7 +706,7 @@ def reverse_note(note_id: int, data: ReverseIn, db: Session = Depends(get_db),
     note.status = "reversed"
     note.reversal_journal_id = reversal.id
     note.reversed_at = utcnow()
-    _audit(db, "reverse", "credit_debit_note", note.id, note.number)
+    _audit(db, "reverse", "credit_debit_note", note.id, note.number, actor=str(principal["sub"]), company_id=note.company_id)
     db.commit()
     return {**_note_view(note), "reversal_journal_id": reversal.id}
 
@@ -730,7 +730,7 @@ def reverse_invoice(invoice_id: int, data: ReverseIn, db: Session = Depends(get_
         raise HTTPException(409, "Invoice has no posted GL entry to reverse; run subledger sync first")
     reversal = _reverse_journal(db, int(link.target_id), principal, data.reversal_date)
     invoice.status = "void"
-    _audit(db, "reverse", "invoice", invoice.id, invoice.number)
+    _audit(db, "reverse", "invoice", invoice.id, invoice.number, actor=str(principal["sub"]), company_id=invoice.company_id)
     db.commit()
     return {"invoice_id": invoice.id, "invoice_status": invoice.status, "reversal_journal_id": reversal.id}
 
@@ -776,7 +776,7 @@ def sync_subledger(data: SyncIn, db: Session = Depends(get_db),
                 entry = _post_source_journal(db, data.company_id, invoice.invoice_date,
                                              f"INV-{invoice.number[:48]}",
                                              f"{label} from invoice {invoice.number}", debits, credits,
-                                             source_type="invoice", source_id=str(invoice.id))
+                                             source_type="invoice", source_id=str(invoice.id), actor=str(principal["sub"]))
             except HTTPException as exc:
                 skipped.append({"source": "invoice", "id": invoice.id, "reason": str(exc.detail)})
                 continue
@@ -814,7 +814,7 @@ def sync_subledger(data: SyncIn, db: Session = Depends(get_db),
                 entry = _post_source_journal(db, data.company_id, payment.payment_date,
                                              f"PAY-{payment.reference[:48]}",
                                              f"Bank movement: {payment.reference}", debits, credits,
-                                             source_type="payment", source_id=str(payment.id))
+                                             source_type="payment", source_id=str(payment.id), actor=str(principal["sub"]))
             except HTTPException as exc:
                 skipped.append({"source": "payment", "id": payment.id, "reason": str(exc.detail)})
                 continue
@@ -849,7 +849,7 @@ def sync_subledger(data: SyncIn, db: Session = Depends(get_db),
                                              f"Inventory receipt {receipt.number}",
                                              [(inventory_id, amount, receipt.number)],
                                              [(ap_id, amount, receipt.number)],
-                                             source_type="goods_receipt", source_id=str(receipt.id))
+                                             source_type="goods_receipt", source_id=str(receipt.id), actor=str(principal["sub"]))
             except HTTPException as exc:
                 skipped.append({"source": "goods_receipt", "id": receipt.id, "reason": str(exc.detail)})
                 continue
@@ -896,7 +896,7 @@ def capitalize_asset(asset_id: int, data: CapitalizeIn, db: Session = Depends(ge
     entry = _post_source_journal(db, asset.company_id, asset.purchase_date, f"FA-{asset.code[:48]}",
                                  f"Capitalisation of {asset.name}",
                                  [(asset_id_account, amount, asset.name)], [(payable_id, amount, asset.name)],
-                                 source_type="asset_capitalisation", source_id=str(asset.id))
+                                 source_type="asset_capitalisation", source_id=str(asset.id), actor=str(principal["sub"]))
     if entry is None:
         raise HTTPException(409, "Asset is already capitalised")
     db.commit()
@@ -926,7 +926,7 @@ def post_asset_depreciation(asset_id: int, data: DepreciateIn, db: Session = Dep
     entry = _post_source_journal(db, asset.company_id, data.depreciation_date, f"DEP-{asset.code[:48]}",
                                  f"Depreciation for {asset.name} ({data.months} month(s))",
                                  [(expense_id, amount, asset.name)], [(accum_id, amount, asset.name)],
-                                 source_type="asset_depreciation", source_id=marker)
+                                 source_type="asset_depreciation", source_id=marker, actor=str(principal["sub"]))
     if entry is None:
         raise HTTPException(409, "Depreciation for this asset and period is already posted")
     asset.accumulated_depreciation = _money(Decimal(asset.accumulated_depreciation) + amount)
@@ -969,7 +969,7 @@ def dispose_asset(asset_id: int, data: DisposeIn, db: Session = Depends(get_db),
         debits.append((loss, _money(net - proceeds), "Disposal loss"))
     entry = _post_source_journal(db, asset.company_id, data.disposal_date, f"DIS-{asset.code[:48]}",
                                  f"Disposal of {asset.name}", debits, credits,
-                                 source_type="asset_disposal", source_id=str(asset.id))
+                                 source_type="asset_disposal", source_id=str(asset.id), actor=str(principal["sub"]))
     if entry is None:
         raise HTTPException(409, "Asset is already disposed")
     asset.status = "disposed"

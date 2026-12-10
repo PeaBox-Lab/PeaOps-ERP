@@ -275,6 +275,15 @@ keyed per (rule, IP, account), proxy-header-aware only when
 429 responses. Redis-backed limiting stays Phase 4 (needs a compose
 service; rule set in `core/rate_limit.py` is the preserved contract).
 Suite at 191 tests.
+
+**Done later 2026-12-10 (audit-actor threading):** `audit_events.company_id`
+added (`20261205_0025`, verified up/down/up twice — includes the SQLite
+batch-FK re-add fix following the `_0022` precedent); actor + company
+threaded through all 31 routes `audit()` sites, finance `_audit()` and
+`_post_journal`/`_post_source_journal` auto-postings (10 sites), PeaWork
+bundle postings, and HR `_delete`/payroll-generation/leave+claim approvals
+via `_audit_hr`. AST scan confirms zero audit/posting calls without an
+actor. HR creates/patches are still unaudited. Suite at 193 tests.
 1. Sweep legacy `routes.py`: per-endpoint `require_permission` +
    `require_company_access`/`entity_for_company` on every route; validate
    every foreign ID against the company (BOM, maintenance, treasury,

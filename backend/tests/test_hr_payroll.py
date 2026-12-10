@@ -236,3 +236,48 @@ def test_sensitive_hr_reads_require_hr_or_payroll_view():
     assert client.get(f"/api/v1/hr/employees?company_id={a_id}", headers=hr_viewer).status_code == 200
     assert client.get(f"/api/v1/hr/salary-structures?company_id={a_id}", headers=hr_viewer).status_code == 200
     assert client.get(f"/api/v1/payroll/runs?company_id={a_id}", headers=hr_viewer).status_code == 200
+
+
+def test_hr_deletes_and_payroll_generation_are_audited():
+    """Regression (2026-12-10 audit): HR hard deletes and payroll generation
+    wrote no audit events at all. Deletes (via _delete) and payroll
+    generation must record actor + company."""
+    from app.domain.models import AuditEvent
+
+    company_id, suffix = _seed_company("HRAUDIT")
+    headers = _auth(company_id)
+    with SessionLocal() as db:
+        admin_id = db.query(User).filter(User.company_id == company_id, User.username == "admin").one().id
+
+    dept = client.post("/api/v1/hr/departments", json={
+        "company_id": company_id, "code": f"D-{suffix}", "name": "Audit Dept",
+    }, headers=headers)
+    assert dept.status_code == 200, dept.text
+    deleted = client.delete(f"/api/v1/hr/departments/{dept.json()['id']}", headers=headers)
+    assert deleted.status_code == 200, deleted.text
+
+    employee = client.post("/api/v1/hr/employees", json={
+        "company_id": company_id, "employee_code": f"EMP-{suffix}", "first_name": "Audit",
+        "joining_date": str(date.today()),
+    }, headers=headers)
+    assert employee.status_code == 200, employee.text
+    structure = client.post("/api/v1/hr/salary-structures", json={
+        "company_id": company_id, "employee_id": employee.json()["id"], "effective_from": str(date.today()),
+        "basic": "20000", "hra": "5000", "conveyance": "1000", "special_allowance": "4000",
+        "pf_applicable": True, "esi_applicable": True, "income_tax": "1000",
+    }, headers=headers)
+    assert structure.status_code == 200, structure.text
+    run = client.post("/api/v1/payroll/runs", json={
+        "company_id": company_id, "period_start": "2026-11-01", "period_end": "2026-11-30",
+    }, headers=headers)
+    assert run.status_code == 200, run.text
+
+    with SessionLocal() as db:
+        delete_event = db.query(AuditEvent).filter_by(
+            company_id=company_id, action="delete", entity_id=str(dept.json()["id"])).one()
+        assert delete_event.entity_type == "hr_departments"
+        assert delete_event.actor == str(admin_id)
+        run_event = db.query(AuditEvent).filter_by(
+            company_id=company_id, action="generate", entity_type="payroll_run",
+            entity_id=str(run.json()["id"])).one()
+        assert run_event.actor == str(admin_id)

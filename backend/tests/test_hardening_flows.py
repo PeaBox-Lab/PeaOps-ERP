@@ -351,3 +351,42 @@ def test_mfa_verify_is_rate_limited_per_account():
         r = client.post("/api/v1/auth/mfa/verify", params={"code": "000000"}, headers=headers)
         codes.append(r.status_code)
     assert 429 in codes, codes
+
+
+def test_audit_events_record_actor_and_company():
+    """Regression (2026-12-10 audit): AuditEvent.actor always defaulted to
+    'system' and audit rows had no company scope, so financial postings and
+    master-data writes could not be attributed. Both route-level audit()
+    and finance _audit() must record the acting user and company."""
+    from app.domain.models import AuditEvent, Party
+
+    company_id, suffix = _seed_company("AUDIT")
+    with SessionLocal() as db:
+        admin_user = db.query(User).filter(User.company_id == company_id, User.username == "admin").one()
+        admin_id = admin_user.id
+        party = Party(company_id=company_id, party_type="customer", code=f"CUST-{suffix}", name="Audit party")
+        db.add(party); db.commit()
+        party_id = party.id
+    headers = _auth(company_id)
+
+    payment = client.post("/api/v1/payments", json={
+        "company_id": company_id, "party_id": party_id, "payment_type": "receipt",
+        "reference": f"RCPT-{suffix}", "payment_date": "2026-11-18", "amount": "100",
+    }, headers=headers)
+    assert payment.status_code == 200, payment.text
+
+    currency = client.post("/api/v1/finance/currencies", json={
+        "company_id": company_id, "code": "EUR", "name": "Euro",
+    }, headers=headers)
+    assert currency.status_code == 200, currency.text
+
+    with SessionLocal() as db:
+        payment_event = db.query(AuditEvent).filter_by(
+            action="post", entity_type="receipt", entity_id=str(payment.json()["id"])).one()
+        assert payment_event.actor == str(admin_id)
+        assert payment_event.company_id == company_id
+
+        currency_event = db.query(AuditEvent).filter_by(
+            action="create", entity_type="currency", entity_id=str(currency.json()["id"])).one()
+        assert currency_event.actor == str(admin_id)
+        assert currency_event.company_id == company_id
