@@ -69,3 +69,31 @@ def test_role_grant_within_actor_permissions_allowed():
  assert validate_role_permissions(['finance:post'],actor_permissions={'admin:*'}) is True
  assert validate_role_permissions(['super_admin:*'],actor_permissions={'super_admin:*'}) is True
  assert validate_role_permissions(['finance:*'],actor_permissions={'finance:*'}) is True
+
+def test_every_nonpublic_route_has_principal_dependency():
+ """Phase 2B uniformity gate: every routed endpoint in api/routes.py must
+ take an authenticated principal (endpoint-level permission + tenant check),
+ except the deliberately public/self-authenticating auth surface."""
+ import ast
+ from pathlib import Path
+ routes_file = Path(__file__).resolve().parent.parent / "app" / "api" / "routes.py"
+ tree = ast.parse(routes_file.read_text())
+ exempt = {
+     "/health/live", "/health/ready",          # public probes
+     "/auth/login", "/auth/refresh",           # credential endpoints
+     "/auth/sso/login", "/auth/sso/callback",  # public SSO entry points
+     "/auth/logout",                            # authenticates via body refresh token
+     "/auth/switch-company", "/me/companies",  # parse Bearer header themselves
+ }
+ missing = []
+ for node in ast.walk(tree):
+     if not isinstance(node, ast.FunctionDef):
+         continue
+     for d in node.decorator_list:
+         if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and isinstance(d.func.value, ast.Name) and d.func.value.id == "router":
+             path = ast.literal_eval(d.args[0])
+             if path in exempt:
+                 continue
+             if "principal" not in [a.arg for a in node.args.args]:
+                 missing.append(f"{d.func.attr.upper()} {path} ({node.name})")
+ assert not missing, "Endpoints without principal dependency: " + "; ".join(sorted(missing))

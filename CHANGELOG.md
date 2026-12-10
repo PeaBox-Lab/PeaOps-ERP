@@ -1,6 +1,15 @@
 
 # Changelog
 
+## Unreleased — Phase 2B legacy-route authorization sweep
+### Fixed
+- Every non-public endpoint in `backend/app/api/routes.py` now has an endpoint-level permission dependency and tenant check (69 endpoints previously relied solely on the middleware fallback), with domain permissions mirroring the central policy (e.g. `finance:configure` for fiscal/bank/number-sequence masters, `reports:view` for report reads). An AST coverage test gates this permanently.
+- Ad-hoc exact-company checks (which also denied platform super admins) normalized to `require_company_access` across BOM/project/maintenance/treasury/landed-cost/approval/schedule endpoints; the PDF document helper now fails closed instead of skipping its tenant check when no principal is passed.
+- Foreign-key company validation on creates: BOM item/component, maintenance work-order asset, treasury/payment/bank-reconciliation bank accounts, bank-account GL account, and notification recipient must belong to the caller's company (404 otherwise).
+
+### Changed
+- Backend suite expanded from 185 to 187 passing tests.
+
 ## Unreleased — Phase 2B identity hardening & CRM completion
 ### Fixed
 - Privilege escalation via roles: role creation/assignment now validates against a permission catalog (`security/sod.py`); unknown permissions are rejected, platform permissions (`super_admin:*`, `admin:*`) are grantable only by platform super admins, and nobody can grant permissions they do not hold.

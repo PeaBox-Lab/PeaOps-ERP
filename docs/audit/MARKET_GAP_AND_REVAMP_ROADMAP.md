@@ -252,6 +252,17 @@ Remaining below: legacy-route endpoint-dependency sweep + FK validation,
 secrets encryption, Redis rate limiting, audit-actor threading, PeaWork
 egress allowlist, atomic GL postings, projects milestones/budget, frontend
 DELETE plumbing/settings prefill/exact permissions.
+
+**Done later 2026-12-10 (uniformity sweep):** all 69 remaining principal-less
+`routes.py` endpoints gained endpoint-level `require_permission` +
+`require_company_access` (AST inventory verified zero remaining, gated by
+`test_every_nonpublic_route_has_principal_dependency`); 15 ad-hoc
+exact-company checks normalized to `require_company_access` (platform
+super admins consistent); FK company validation added for BOM
+item/component, maintenance asset, treasury/payment/reconciliation bank
+accounts, bank-account GL and notification recipients; PDF helper fails
+closed. `execute_report` threads the validated principal to report
+endpoints it calls internally. Suite at 187 tests.
 1. Sweep legacy `routes.py`: per-endpoint `require_permission` +
    `require_company_access`/`entity_for_company` on every route; validate
    every foreign ID against the company (BOM, maintenance, treasury,

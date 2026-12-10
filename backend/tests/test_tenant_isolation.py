@@ -239,3 +239,85 @@ def test_platform_settings_and_provisioning_require_super_admin():
     r = client.get("/api/v1/companies", headers=h_tenant)
     assert r.status_code == 200, r.text
     assert all(c["id"] == tenant_id for c in r.json())
+
+
+def test_path_id_and_foreign_key_tenant_sweep():
+    """Regression (2026-12-10 audit, Phase 2B slice 1): legacy path-ID
+    endpoints used ad-hoc exact-company checks (denying even platform
+    super admins) and several creates never validated foreign IDs against
+    the company (BOM item/component, maintenance asset, treasury/bank
+    accounts, payment bank account, notification user). Cross-tenant
+    references must 404, cross-tenant path writes 403, and platform super
+    admins must be able to operate cross-tenant."""
+    from datetime import date as _date
+
+    from app.domain.models import (
+        Account, BankAccount, BillOfMaterial, Item, MaintenanceAsset, Party, Project,
+    )
+
+    suffix = uuid.uuid4().hex[:8]
+    with SessionLocal() as db:
+        a = _seed_company_with_admin(db, f"SWEEP-A-{suffix}", perms=("admin:*",))
+        b = _seed_company_with_admin(db, f"SWEEP-B-{suffix}", perms=("admin:*",))
+        plat = _seed_company_with_admin(db, f"SWEEP-P-{suffix}", perms=("super_admin:*",))
+        a_item = Item(company_id=a.id, sku=f"A-{suffix}", name="A item"); db.add(a_item)
+        b_item = Item(company_id=b.id, sku=f"B-{suffix}", name="B item"); db.add(b_item); db.flush()
+        bom = BillOfMaterial(company_id=a.id, item_id=a_item.id); db.add(bom)
+        project = Project(company_id=a.id, code=f"P-{suffix}", name="A project", start_date=_date(2026, 11, 1)); db.add(project)
+        asset = MaintenanceAsset(company_id=a.id, code=f"MA-{suffix}", name="A asset", purchase_date=_date(2026, 1, 1)); db.add(asset)
+        gl = Account(company_id=a.id, code=f"GL{suffix[:8]}", name="A GL", account_type="asset"); db.add(gl); db.flush()
+        bank = BankAccount(company_id=a.id, code=f"BK{suffix[:8]}", name="A bank", gl_account_id=gl.id); db.add(bank)
+        b_party = Party(company_id=b.id, party_type="customer", code=f"BP-{suffix}", name="B party"); db.add(b_party); db.flush()
+        a_admin = db.query(User).filter(User.company_id == a.id, User.username == "admin").one()
+        db.commit()
+        a_id, b_id, plat_id = a.id, b.id, plat.id
+        a_item_id, b_item_id, bom_id, project_id = a_item.id, b_item.id, bom.id, project.id
+        asset_id, gl_id, bank_id, b_party_id, a_admin_id = asset.id, gl.id, bank.id, b_party.id, a_admin.id
+
+    h_b = _auth(b_id, "admin", "Admin@123456")
+    h_a = _auth(a_id, "admin", "Admin@123456")
+    h_plat = _auth(plat_id, "admin", "Admin@123456")
+
+    # BOM create with another tenant's item -> 404
+    r = client.post("/api/v1/bill-of-materials", json={"company_id": b_id, "item_id": a_item_id, "revision": 1}, headers=h_b)
+    assert r.status_code == 404, r.text
+    # BOM line on foreign BOM -> 403
+    r = client.post(f"/api/v1/bill-of-materials/{bom_id}/lines", json={"bom_id": bom_id, "component_id": b_item_id, "quantity": 1}, headers=h_b)
+    assert r.status_code == 403, r.text
+    # BOM line with foreign component -> 404
+    r = client.post(f"/api/v1/bill-of-materials/{bom_id}/lines", json={"bom_id": bom_id, "component_id": b_item_id, "quantity": 1}, headers=h_a)
+    assert r.status_code == 404, r.text
+    # Platform super admin may add a line to any tenant's BOM (own-company component).
+    r = client.post(f"/api/v1/bill-of-materials/{bom_id}/lines", json={"bom_id": bom_id, "component_id": a_item_id, "quantity": 1}, headers=h_plat)
+    assert r.status_code == 200, r.text
+
+    # Project task on foreign project -> 403
+    r = client.post(f"/api/v1/projects/{project_id}/tasks", json={"project_id": project_id, "name": "x"}, headers=h_b)
+    assert r.status_code == 403, r.text
+
+    # Maintenance work order with foreign asset -> 404
+    r = client.post("/api/v1/maintenance-work-orders", json={"company_id": b_id, "number": f"MW-{suffix}", "asset_id": asset_id}, headers=h_b)
+    assert r.status_code == 404, r.text
+
+    # Treasury account with foreign bank account -> 404
+    r = client.post("/api/v1/treasury-accounts", json={"company_id": b_id, "code": f"T-{suffix}", "name": "T", "bank_account_id": bank_id}, headers=h_b)
+    assert r.status_code == 404, r.text
+
+    # Bank account with foreign GL account -> 404
+    r = client.post("/api/v1/bank-accounts", json={"company_id": b_id, "code": f"BA{suffix[:8]}", "name": "BA", "gl_account_id": gl_id}, headers=h_b)
+    assert r.status_code == 404, r.text
+
+    # Payment with foreign bank account -> 404
+    r = client.post("/api/v1/payments", json={
+        "company_id": b_id, "party_id": b_party_id, "bank_account_id": bank_id,
+        "payment_type": "receipt", "reference": f"RCPT-{suffix}", "payment_date": "2026-11-18", "amount": "10",
+    }, headers=h_b)
+    assert r.status_code == 404, r.text
+
+    # Bank reconciliation with foreign bank account -> 404
+    r = client.post(f"/api/v1/bank-reconciliations?company_id={b_id}&bank_account_id={bank_id}&statement_date=2026-11-30&opening_balance=0&closing_balance=0", headers=h_b)
+    assert r.status_code == 404, r.text
+
+    # Notification addressed to another tenant's user -> 404
+    r = client.post(f"/api/v1/notifications?company_id={b_id}&title=Hi&user_id={a_admin_id}", headers=h_b)
+    assert r.status_code == 404, r.text

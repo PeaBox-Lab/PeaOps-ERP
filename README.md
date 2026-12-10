@@ -14,8 +14,8 @@ PeaOps is an Apache-2.0, GitHub-ready, on-prem/server-first ERP foundation for s
 - PeaWork-HRMS bridge: API pull and offline JSON dump import of finalized payroll accounting exports into replay-safe, source-linked GL journals; HR remains the system of record.
 - PeaWork expense-claim bridge: terminal reimbursed claims post category-mapped expense and clearing journals with the same replay, tenant and period controls.
 - 2026-12-10 hardening sprint (Phase 2A): cross-tenant `admin:*` bypass closed, platform-only SMTP/SSO/provisioning, PeaWork SSRF/env hardening, missing list endpoints (incl. approvals queue), clean-install first-company bootstrap, production API docs disabled. See `docs/audit/AUDIT_2026-12-10.md`.
-- Phase 2B (in progress): permission catalog with anti-escalation (no minting `super_admin:*`/`admin:*` or unheld permissions), session revocation on password change/DSR/switch, MFA reset re-authentication + lockout counting, `hr:view`/`payroll:view` for sensitive HR reads, principal-derived approver attribution, and CRM completion (opportunity stage/probability persisted via migration `20261205_0023`, default pipeline stages seeded on provisioning + backfilled, lead→party conversion, stage progression endpoint).
-- 185 automated backend tests plus frontend type-check and production build coverage.
+- Phase 2B (in progress): permission catalog with anti-escalation (no minting `super_admin:*`/`admin:*` or unheld permissions), session revocation on password change/DSR/switch, MFA reset re-authentication + lockout counting, `hr:view`/`payroll:view` for sensitive HR reads, principal-derived approver attribution, CRM stage persistence/conversion, and the legacy-route authorization sweep (every non-public endpoint now has an endpoint-level permission + tenant check, guarded by an AST coverage test).
+- 187 automated backend tests plus frontend type-check and production build coverage.
 
 ## v0.8.2 highlights
 

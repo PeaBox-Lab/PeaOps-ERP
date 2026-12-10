@@ -96,12 +96,14 @@ def list_companies(db: Session = Depends(get_db), principal=Depends(current_prin
         companies = _user_accessible_companies(db, user) if user else []
     return [{"id": x.id, "code": x.code, "name": x.name, "base_currency": x.base_currency} for x in companies]
 @router.post("/accounts")
-def create_account(data: AccountCreate, db: Session = Depends(get_db)):
+def create_account(data: AccountCreate, db: Session = Depends(get_db), principal=Depends(require_permission("finance:configure"))):
+    require_company_access(principal, data.company_id)
     obj = Account(**data.model_dump())
     db.add(obj); db.commit(); db.refresh(obj)
     return {"id": obj.id, "code": obj.code, "name": obj.name, "account_type": obj.account_type}
 @router.get("/accounts")
-def list_accounts(company_id: int, db: Session = Depends(get_db)):
+def list_accounts(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     q = select(Account).where(Account.company_id == company_id).order_by(Account.code)
     return [{"id": x.id, "code": x.code, "name": x.name, "account_type": x.account_type} for x in db.scalars(q).all()]
 @router.get("/journal-entries")
@@ -122,7 +124,8 @@ def list_journal_entries(company_id: int, db: Session = Depends(get_db),
 
 
 @router.post("/journal-entries")
-def create_journal(data: JournalCreate, db: Session = Depends(get_db)):
+def create_journal(data: JournalCreate, db: Session = Depends(get_db), principal=Depends(require_permission("finance:journal_create"))):
+    require_company_access(principal, data.company_id)
     validate_account_ids(db, data.company_id, [line.account_id for line in data.lines])
     obj = JournalEntry(company_id=data.company_id, reference=data.reference, description=data.description)
     for line in data.lines:
@@ -145,7 +148,8 @@ def post_journal(entry_id: int, approval_id: int = Query(..., ge=1), db: Session
     audit(db, "post", "journal_entry", obj.id, obj.reference); db.commit()
     return {"id": obj.id, "status": obj.status, "posted_at": obj.posted_at}
 @router.get("/trial-balance")
-def trial_balance(company_id: int, db: Session = Depends(get_db)):
+def trial_balance(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     q = (select(Account.code, Account.name, func.coalesce(func.sum(JournalLine.debit), 0), func.coalesce(func.sum(JournalLine.credit), 0))
          .join(JournalLine, JournalLine.account_id == Account.id)
          .join(JournalEntry, JournalEntry.id == JournalLine.entry_id)
@@ -153,51 +157,61 @@ def trial_balance(company_id: int, db: Session = Depends(get_db)):
          .group_by(Account.id, Account.code, Account.name).order_by(Account.code))
     return [{"code": c, "account": n, "debit": str(d), "credit": str(cr), "balance": str(Decimal(d)-Decimal(cr))} for c,n,d,cr in db.execute(q).all()]
 @router.post("/parties")
-def create_party(data: PartyCreate, db: Session = Depends(get_db)):
+def create_party(data: PartyCreate, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
+    require_company_access(principal, data.company_id)
     obj = Party(**data.model_dump()); db.add(obj); db.flush(); audit(db, "create", data.party_type, obj.id, obj.name)
     db.commit(); db.refresh(obj)
     return {"id": obj.id, "code": obj.code, "name": obj.name, "party_type": obj.party_type, "gstin": obj.gstin}
 @router.get("/parties")
-def list_parties(company_id: int, party_type: str | None = None, db: Session = Depends(get_db)):
+def list_parties(company_id: int, party_type: str | None = None, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     q = select(Party).where(Party.company_id == company_id)
     if party_type: q = q.where(Party.party_type == party_type)
     q = q.order_by(Party.name)
     return [{"id": x.id, "code": x.code, "name": x.name, "party_type": x.party_type, "gstin": x.gstin, "credit_limit": str(x.credit_limit)} for x in db.scalars(q).all()]
 @router.post("/fiscal-periods")
-def create_fiscal_period(data: FiscalPeriodCreate, db: Session = Depends(get_db)):
+def create_fiscal_period(data: FiscalPeriodCreate, db: Session = Depends(get_db), principal=Depends(require_permission("finance:configure"))):
+    require_company_access(principal, data.company_id)
     obj = FiscalPeriod(**data.model_dump())
     try: obj.validate_dates()
     except ValueError as exc: raise HTTPException(400, str(exc))
     db.add(obj); db.commit(); db.refresh(obj)
     return {"id": obj.id, "code": obj.code, "name": obj.name, "status": obj.status}
 @router.get("/fiscal-periods")
-def list_fiscal_periods(company_id: int, db: Session = Depends(get_db)):
+def list_fiscal_periods(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     q = select(FiscalPeriod).where(FiscalPeriod.company_id == company_id).order_by(FiscalPeriod.start_date)
     return [{"id": x.id, "code": x.code, "name": x.name, "start_date": x.start_date, "end_date": x.end_date, "status": x.status} for x in db.scalars(q).all()]
 @router.post("/number-sequences")
-def create_number_sequence(data: NumberSequenceCreate, db: Session = Depends(get_db)):
+def create_number_sequence(data: NumberSequenceCreate, db: Session = Depends(get_db), principal=Depends(require_permission("finance:configure"))):
+    require_company_access(principal, data.company_id)
     obj = NumberSequence(**data.model_dump()); db.add(obj); db.commit(); db.refresh(obj)
     return {"id": obj.id, "document_type": obj.document_type, "prefix": obj.prefix, "next_number": obj.next_number}
 @router.post("/bank-accounts")
-def create_bank_account(data: BankAccountCreate, db: Session = Depends(get_db)):
+def create_bank_account(data: BankAccountCreate, db: Session = Depends(get_db), principal=Depends(require_permission("finance:configure"))):
+    require_company_access(principal, data.company_id)
+    if data.gl_account_id is not None:
+        gl = db.get(Account, data.gl_account_id)
+        if not gl or gl.company_id != data.company_id: raise HTTPException(404, "GL account not found for company")
     obj = BankAccount(**data.model_dump()); db.add(obj); db.commit(); db.refresh(obj)
     return {"id": obj.id, "code": obj.code, "name": obj.name, "currency": obj.currency}
 @router.get("/bank-accounts")
-def list_bank_accounts(company_id: int, db: Session = Depends(get_db)):
+def list_bank_accounts(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     q = select(BankAccount).where(BankAccount.company_id == company_id).order_by(BankAccount.code)
     return [{"id": x.id, "code": x.code, "name": x.name, "currency": x.currency, "active": x.active} for x in db.scalars(q).all()]
 
 
 @router.get("/warehouses")
-def list_warehouses(company_id: int, db: Session = Depends(get_db)):
+def list_warehouses(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     q = select(Warehouse).where(Warehouse.company_id == company_id).order_by(Warehouse.code)
     return [{"id": x.id, "code": x.code, "name": x.name} for x in db.scalars(q).all()]
 
 
 @router.post("/warehouses")
 def create_warehouse(data: WarehouseCreate, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
-    if int(principal['company_id']) != data.company_id and not is_wildcard(principal):
-        raise HTTPException(403, "Cross-company access denied")
+    require_company_access(principal, data.company_id)
     existing = db.scalar(select(Warehouse).where(Warehouse.company_id == data.company_id, Warehouse.code == data.code))
     if existing: raise HTTPException(409, f"Warehouse code {data.code} already exists")
     obj = Warehouse(**data.model_dump())
@@ -206,7 +220,8 @@ def create_warehouse(data: WarehouseCreate, db: Session = Depends(get_db), princ
 
 
 @router.get("/items")
-def list_items(company_id: int, q: str = "", db: Session = Depends(get_db)):
+def list_items(company_id: int, q: str = "", db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     qry = select(Item).where(Item.company_id == company_id)
     if q.strip():
         pattern = f"%{q.strip().lower()}%"
@@ -217,8 +232,7 @@ def list_items(company_id: int, q: str = "", db: Session = Depends(get_db)):
 
 @router.post("/items")
 def create_item(data: ItemCreate, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
-    if int(principal['company_id']) != data.company_id and not is_wildcard(principal):
-        raise HTTPException(403, "Cross-company access denied")
+    require_company_access(principal, data.company_id)
     existing = db.scalar(select(Item).where(Item.company_id == data.company_id, Item.sku == data.sku))
     if existing: raise HTTPException(409, f"Item SKU {data.sku} already exists")
     obj = Item(**data.model_dump())
@@ -230,8 +244,7 @@ def create_item(data: ItemCreate, db: Session = Depends(get_db), principal=Depen
 def update_item(item_id: int, data: ItemUpdate, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
     obj = db.get(Item, item_id)
     if not obj: raise HTTPException(404, "Item not found")
-    if int(principal['company_id']) != obj.company_id and not is_wildcard(principal):
-        raise HTTPException(403, "Cross-company access denied")
+    require_company_access(principal, obj.company_id)
     payload = data.model_dump(exclude_unset=True)
     for k, v in payload.items():
         setattr(obj, k, v)
@@ -242,7 +255,8 @@ def next_number(db: Session, company_id: int, document_type: str) -> str:
     if not seq: raise HTTPException(409, f"Number sequence not configured for {document_type}")
     return seq.issue()
 @router.post("/invoices")
-def create_invoice(data: InvoiceCreate, db: Session = Depends(get_db)):
+def create_invoice(data: InvoiceCreate, db: Session = Depends(get_db), principal=Depends(require_permission("finance:invoice"))):
+    require_company_access(principal, data.company_id)
     party = db.get(Party, data.party_id)
     expected_type = "customer" if data.invoice_type == "ar" else "supplier"
     if not party or party.company_id != data.company_id: raise HTTPException(404, "Party not found for company")
@@ -268,7 +282,8 @@ def post_invoice(invoice_id: int, db: Session = Depends(get_db), principal=Depen
     audit(db, "post", f"{obj.invoice_type}_invoice", obj.id, obj.number); db.commit(); db.refresh(obj)
     return invoice_view(obj)
 @router.get("/invoices")
-def list_invoices(company_id: int, invoice_type: str | None = None, status: str | None = None, db: Session = Depends(get_db)):
+def list_invoices(company_id: int, invoice_type: str | None = None, status: str | None = None, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     q = select(Invoice).where(Invoice.company_id == company_id)
     if invoice_type: q = q.where(Invoice.invoice_type == invoice_type)
     if status: q = q.where(Invoice.status == status)
@@ -287,11 +302,15 @@ def list_payments(company_id: int, db: Session = Depends(get_db),
 
 
 @router.post("/payments")
-def create_payment(data: PaymentCreate, db: Session = Depends(get_db)):
+def create_payment(data: PaymentCreate, db: Session = Depends(get_db), principal=Depends(require_permission("finance:payment"))):
+    require_company_access(principal, data.company_id)
     party = db.get(Party, data.party_id)
     expected_type = "customer" if data.payment_type == "receipt" else "supplier"
     if not party or party.company_id != data.company_id: raise HTTPException(404, "Party not found for company")
     if party.party_type != expected_type: raise HTTPException(409, f"{data.payment_type.title()} requires a {expected_type}")
+    if data.bank_account_id is not None:
+        bank = db.get(BankAccount, data.bank_account_id)
+        if not bank or bank.company_id != data.company_id: raise HTTPException(404, "Bank account not found for company")
     require_open_period(db, data.company_id, data.payment_date)
     obj = Payment(**data.model_dump(), unallocated_amount=data.amount)
     db.add(obj); db.flush(); audit(db, "post", data.payment_type, obj.id, obj.reference)
@@ -317,7 +336,8 @@ def allocate_payment(payment_id: int, data: AllocationCreate, db: Session = Depe
     db.commit(); db.refresh(payment); db.refresh(invoice)
     return {"payment_id": payment.id, "invoice_id": invoice.id, "allocated": str(data.amount), "payment_unallocated": str(payment.unallocated_amount), "invoice_outstanding": str(invoice.outstanding), "invoice_status": invoice.status}
 @router.get("/ageing")
-def ageing(company_id: int, invoice_type: str = Query(pattern="^(ar|ap)$"), as_of: date = Query(default_factory=date.today), db: Session = Depends(get_db)):
+def ageing(company_id: int, invoice_type: str = Query(pattern="^(ar|ap)$"), as_of: date = Query(default_factory=date.today), db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     q = select(Invoice).where(Invoice.company_id == company_id, Invoice.invoice_type == invoice_type, Invoice.status.in_(["open", "partially_paid"]))
     buckets = {"current": Decimal("0"), "1-30": Decimal("0"), "31-60": Decimal("0"), "61-90": Decimal("0"), "90+": Decimal("0")}
     items = []
@@ -340,7 +360,8 @@ def ensure_items(db: Session, company_id: int, item_ids: list[int]):
     if len({x.id for x in found}) != len(set(item_ids)):
         raise HTTPException(404, "One or more items were not found for company")
 @router.post("/price-lists")
-def create_price_list(data: PriceListCreate, db: Session = Depends(get_db)):
+def create_price_list(data: PriceListCreate, db: Session = Depends(get_db), principal=Depends(require_permission("sales:configure"))):
+    require_company_access(principal, data.company_id)
     from app.domain.sales_rules import validate_validity
     try: validate_validity(data.valid_from, data.valid_until)
     except ValueError as exc: raise HTTPException(400, str(exc))
@@ -352,13 +373,15 @@ def create_price_list(data: PriceListCreate, db: Session = Depends(get_db)):
     db.commit(); db.refresh(obj)
     return {"id": obj.id, "code": obj.code, "name": obj.name, "currency": obj.currency, "active": obj.active}
 @router.get("/price-lists")
-def list_price_lists(company_id: int, active_on: date | None = None, db: Session = Depends(get_db)):
+def list_price_lists(company_id: int, active_on: date | None = None, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     q = select(PriceList).where(PriceList.company_id == company_id)
     if active_on: q = q.where(PriceList.active == True, PriceList.valid_from <= active_on, PriceList.valid_until >= active_on)
     return [{"id": x.id, "code": x.code, "name": x.name, "currency": x.currency,
              "valid_from": x.valid_from, "valid_until": x.valid_until, "active": x.active} for x in db.scalars(q.order_by(PriceList.code)).all()]
 @router.post("/sales-quotes")
-def create_sales_quote(data: SalesQuoteCreate, db: Session = Depends(get_db)):
+def create_sales_quote(data: SalesQuoteCreate, db: Session = Depends(get_db), principal=Depends(require_permission("sales:write"))):
+    require_company_access(principal, data.company_id)
     from app.domain.sales_rules import validate_validity
     ensure_customer(db, data.company_id, data.customer_id)
     ensure_items(db, data.company_id, [x.item_id for x in data.lines])
@@ -381,12 +404,14 @@ def send_sales_quote(quote_id: int, db: Session = Depends(get_db), principal=Dep
     except ValueError as exc: raise HTTPException(409, str(exc))
     audit(db, "send", "sales_quote", obj.id, obj.number); db.commit(); return sales_view(obj)
 @router.get("/sales-quotes")
-def list_sales_quotes(company_id: int, status: str | None = None, db: Session = Depends(get_db)):
+def list_sales_quotes(company_id: int, status: str | None = None, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     q = select(SalesQuote).where(SalesQuote.company_id == company_id)
     if status: q = q.where(SalesQuote.status == status)
     return [sales_view(x) | {"quote_date": x.quote_date, "valid_until": x.valid_until} for x in db.scalars(q.order_by(SalesQuote.quote_date.desc())).all()]
 @router.post("/sales-orders")
-def create_sales_order(data: SalesOrderCreate, db: Session = Depends(get_db)):
+def create_sales_order(data: SalesOrderCreate, db: Session = Depends(get_db), principal=Depends(require_permission("sales:write"))):
+    require_company_access(principal, data.company_id)
     from app.domain.sales_rules import validate_delivery_promise
     ensure_customer(db, data.company_id, data.customer_id)
     ensure_items(db, data.company_id, [x.item_id for x in data.lines])
@@ -457,7 +482,8 @@ def invoice_sales_order(order_id: int, db: Session = Depends(get_db), principal=
     audit(db, "invoice", "sales_order", order.id, f"invoice={invoice.number}"); db.commit(); db.refresh(invoice)
     return invoice_view(invoice)
 @router.get("/sales-orders")
-def list_sales_orders(company_id: int, status: str | None = None, db: Session = Depends(get_db)):
+def list_sales_orders(company_id: int, status: str | None = None, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     q = select(SalesOrder).where(SalesOrder.company_id == company_id)
     if status: q = q.where(SalesOrder.status == status)
     return [sales_view(x) | {"order_date": x.order_date, "promised_date": x.promised_date} for x in db.scalars(q.order_by(SalesOrder.order_date.desc())).all()]
@@ -478,7 +504,8 @@ def ensure_supplier(db: Session, company_id: int, supplier_id: int):
 
 
 @router.post("/purchase-requests")
-def create_purchase_request(data: PurchaseRequestCreate, db: Session = Depends(get_db)):
+def create_purchase_request(data: PurchaseRequestCreate, db: Session = Depends(get_db), principal=Depends(require_permission("procurement:write"))):
+    require_company_access(principal, data.company_id)
     from app.domain.procurement_rules import validate_required_date
     ensure_items(db, data.company_id, [x.item_id for x in data.lines])
     try: validate_required_date(data.request_date, data.required_date)
@@ -505,7 +532,8 @@ def submit_purchase_request(request_id: int, db: Session = Depends(get_db), prin
 
 
 @router.get("/purchase-requests")
-def list_purchase_requests(company_id: int, status: str | None = None, db: Session = Depends(get_db)):
+def list_purchase_requests(company_id: int, status: str | None = None, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     q = select(PurchaseRequest).where(PurchaseRequest.company_id == company_id)
     if status: q = q.where(PurchaseRequest.status == status)
     return [{"id": x.id, "number": x.number, "request_date": x.request_date, "required_date": x.required_date,
@@ -513,7 +541,8 @@ def list_purchase_requests(company_id: int, status: str | None = None, db: Sessi
 
 
 @router.post("/rfqs")
-def create_rfq(data: RFQCreate, db: Session = Depends(get_db)):
+def create_rfq(data: RFQCreate, db: Session = Depends(get_db), principal=Depends(require_permission("procurement:write"))):
+    require_company_access(principal, data.company_id)
     from app.domain.procurement_rules import validate_quote_window
     ensure_items(db, data.company_id, [x.item_id for x in data.lines])
     if data.purchase_request_id:
@@ -543,7 +572,8 @@ def issue_rfq(rfq_id: int, db: Session = Depends(get_db), principal=Depends(requ
 
 
 @router.get("/rfqs")
-def list_rfqs(company_id: int, status: str | None = None, db: Session = Depends(get_db)):
+def list_rfqs(company_id: int, status: str | None = None, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     q = select(RequestForQuote).where(RequestForQuote.company_id == company_id)
     if status: q = q.where(RequestForQuote.status == status)
     return [{"id": x.id, "number": x.number, "rfq_date": x.rfq_date, "response_due": x.response_due,
@@ -562,7 +592,8 @@ def list_supplier_quotes(company_id: int, db: Session = Depends(get_db),
 
 
 @router.post("/supplier-quotes")
-def create_supplier_quote(data: SupplierQuoteCreate, db: Session = Depends(get_db)):
+def create_supplier_quote(data: SupplierQuoteCreate, db: Session = Depends(get_db), principal=Depends(require_permission("procurement:write"))):
+    require_company_access(principal, data.company_id)
     from app.domain.sales_rules import validate_validity, validate_delivery_promise
     ensure_supplier(db, data.company_id, data.supplier_id)
     ensure_items(db, data.company_id, [x.item_id for x in data.lines])
@@ -597,7 +628,8 @@ def compare_supplier_quotes(rfq_id: int, db: Session = Depends(get_db), principa
 
 
 @router.post("/purchase-orders")
-def create_purchase_order(data: PurchaseOrderCreate, db: Session = Depends(get_db)):
+def create_purchase_order(data: PurchaseOrderCreate, db: Session = Depends(get_db), principal=Depends(require_permission("procurement:write"))):
+    require_company_access(principal, data.company_id)
     from app.domain.sales_rules import validate_delivery_promise
     ensure_supplier(db, data.company_id, data.supplier_id)
     ensure_items(db, data.company_id, [x.item_id for x in data.lines])
@@ -645,7 +677,8 @@ def confirm_purchase_order(order_id: int, db: Session = Depends(get_db), princip
 
 
 @router.get("/purchase-orders")
-def list_purchase_orders(company_id: int, status: str | None = None, db: Session = Depends(get_db)):
+def list_purchase_orders(company_id: int, status: str | None = None, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     q = select(PurchaseOrder).where(PurchaseOrder.company_id == company_id)
     if status: q = q.where(PurchaseOrder.status == status)
     return [procurement_view(x) | {"supplier_id": x.supplier_id, "order_date": x.order_date,
@@ -735,7 +768,8 @@ def list_inventory_policies(company_id: int, db: Session = Depends(get_db),
 
 
 @router.post("/inventory/policies")
-def create_inventory_policy(data: InventoryPolicyCreate, db: Session = Depends(get_db)):
+def create_inventory_policy(data: InventoryPolicyCreate, db: Session = Depends(get_db), principal=Depends(require_permission("inventory:write"))):
+    require_company_access(principal, data.company_id)
     ensure_inventory_entities(db, data.company_id, data.item_id, data.warehouse_id)
     existing = get_inventory_policy(db, data.company_id, data.item_id, data.warehouse_id)
     if existing: raise HTTPException(409, "Inventory policy already exists for item and warehouse")
@@ -805,7 +839,8 @@ def list_inventory_movements(company_id: int, item_id: int | None = None, wareho
 
 
 @router.post("/inventory/movements")
-def create_inventory_movement(data: InventoryMovementCreate, db: Session = Depends(get_db)):
+def create_inventory_movement(data: InventoryMovementCreate, db: Session = Depends(get_db), principal=Depends(require_permission("inventory:write"))):
+    require_company_access(principal, data.company_id)
     movement, balance = record_inventory_movement(
         db, company_id=data.company_id, item_id=data.item_id, warehouse_id=data.warehouse_id,
         movement_type=data.movement_type, movement_date=data.movement_date, quantity=data.quantity,
@@ -819,7 +854,8 @@ def create_inventory_movement(data: InventoryMovementCreate, db: Session = Depen
 
 
 @router.get("/inventory/balances")
-def list_inventory_balances(company_id: int, warehouse_id: int | None = None, item_id: int | None = None, db: Session = Depends(get_db)):
+def list_inventory_balances(company_id: int, warehouse_id: int | None = None, item_id: int | None = None, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     from app.domain.inventory_rules import reorder_status
     q = select(InventoryBalance).where(InventoryBalance.company_id == company_id)
     if warehouse_id: q = q.where(InventoryBalance.warehouse_id == warehouse_id)
@@ -837,7 +873,8 @@ def list_inventory_balances(company_id: int, warehouse_id: int | None = None, it
 
 
 @router.get("/inventory/ledger")
-def inventory_ledger(company_id: int, item_id: int | None = None, warehouse_id: int | None = None, db: Session = Depends(get_db)):
+def inventory_ledger(company_id: int, item_id: int | None = None, warehouse_id: int | None = None, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     q = select(InventoryMovement).where(InventoryMovement.company_id == company_id)
     if item_id: q = q.where(InventoryMovement.item_id == item_id)
     if warehouse_id: q = q.where(InventoryMovement.warehouse_id == warehouse_id)
@@ -865,7 +902,8 @@ def list_inventory_reservations(company_id: int, db: Session = Depends(get_db),
 
 
 @router.post("/inventory/reservations")
-def reserve_inventory(data: InventoryReservation, db: Session = Depends(get_db)):
+def reserve_inventory(data: InventoryReservation, db: Session = Depends(get_db), principal=Depends(require_permission("inventory:write"))):
+    require_company_access(principal, data.company_id)
     ensure_inventory_entities(db, data.company_id, data.item_id, data.warehouse_id)
     balance = get_inventory_balance(db, data.company_id, data.item_id, data.warehouse_id)
     available = Decimal(balance.on_hand_quantity) - Decimal(balance.reserved_quantity)
@@ -889,7 +927,8 @@ def list_stock_transfers(company_id: int, db: Session = Depends(get_db),
 
 
 @router.post("/stock-transfers")
-def create_stock_transfer(data: StockTransferCreate, db: Session = Depends(get_db)):
+def create_stock_transfer(data: StockTransferCreate, db: Session = Depends(get_db), principal=Depends(require_permission("inventory:transfer"))):
+    require_company_access(principal, data.company_id)
     if data.source_warehouse_id == data.destination_warehouse_id: raise HTTPException(400, "Transfer warehouses must differ")
     for item_id in {x.item_id for x in data.lines}:
         ensure_inventory_entities(db, data.company_id, item_id, data.source_warehouse_id)
@@ -940,7 +979,8 @@ def post_stock_transfer(transfer_id: int, db: Session = Depends(get_db), princip
 
 
 @router.get("/inventory/reorder-alerts")
-def reorder_alerts(company_id: int, db: Session = Depends(get_db)):
+def reorder_alerts(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     from app.domain.inventory_rules import reorder_status
     policies = db.scalars(select(InventoryPolicy).where(InventoryPolicy.company_id == company_id, InventoryPolicy.reorder_quantity > 0)).all()
     alerts=[]
@@ -973,7 +1013,8 @@ def complete_event(event: IntegrationEvent, result_type: str, result_id: int, de
 
 
 @router.post("/integration/posting-profiles")
-def create_posting_profile(data: PostingProfileCreate, db: Session = Depends(get_db)):
+def create_posting_profile(data: PostingProfileCreate, db: Session = Depends(get_db), principal=Depends(require_permission("integration:operate"))):
+    require_company_access(principal, data.company_id)
     account_ids=[x for x in [data.receivable_account_id,data.payable_account_id,data.revenue_account_id,data.inventory_account_id,data.cogs_account_id,data.expense_account_id] if x]
     accounts=db.scalars(select(Account).where(Account.company_id==data.company_id,Account.id.in_(account_ids))).all() if account_ids else []
     if len(accounts)!=len(set(account_ids)): raise HTTPException(404,"One or more posting accounts were not found for company")
@@ -1081,13 +1122,15 @@ def integrated_supplier_invoice(order_id: int,data: SupplierInvoiceIntegratedCre
 
 
 @router.get("/integration/trace")
-def integration_trace(company_id:int,source_type:str,source_id:str,db:Session=Depends(get_db)):
+def integration_trace(company_id:int,source_type:str,source_id:str,db:Session=Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     links=db.scalars(select(DocumentLink).where(DocumentLink.company_id==company_id,DocumentLink.source_type==source_type,DocumentLink.source_id==source_id)).all()
     return [{"source_type":x.source_type,"source_id":x.source_id,"target_type":x.target_type,"target_id":x.target_id,"relationship":x.relationship} for x in links]
 
 
 @router.get("/integration/events")
-def list_integration_events(company_id:int,status:str|None=None,db:Session=Depends(get_db)):
+def list_integration_events(company_id:int,status:str|None=None,db:Session=Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     q=select(IntegrationEvent).where(IntegrationEvent.company_id==company_id)
     if status:q=q.where(IntegrationEvent.status==status)
     return [{"id":x.id,"process_type":x.process_type,"source_type":x.source_type,"source_id":x.source_id,"status":x.status,"result_type":x.result_type,"result_id":x.result_id,"details":x.details,"created_at":x.created_at,"completed_at":x.completed_at} for x in db.scalars(q.order_by(IntegrationEvent.created_at.desc())).all()]
@@ -1103,7 +1146,8 @@ def posted_account_rows(company_id:int,db:Session):
 
 
 @router.get("/reports/income-statement")
-def report_income_statement(company_id:int,db:Session=Depends(get_db)):
+def report_income_statement(company_id:int,db:Session=Depends(get_db), principal=Depends(require_permission("reports:view"))):
+    require_company_access(principal, company_id)
     from app.domain.reporting_rules import income_statement,natural_balance
     rows=posted_account_rows(company_id,db);summary=income_statement([(x.account_type,x[4],x[5]) for x in rows])
     detail=[{"code":x.code,"account":x.name,"account_type":x.account_type,"balance":str(natural_balance(x.account_type,x[4],x[5]))} for x in rows if x.account_type.lower() in {"revenue","income","expense","cost_of_goods_sold","cogs"}]
@@ -1111,7 +1155,8 @@ def report_income_statement(company_id:int,db:Session=Depends(get_db)):
 
 
 @router.get("/reports/balance-sheet")
-def report_balance_sheet(company_id:int,db:Session=Depends(get_db)):
+def report_balance_sheet(company_id:int,db:Session=Depends(get_db), principal=Depends(require_permission("reports:view"))):
+    require_company_access(principal, company_id)
     from app.domain.reporting_rules import balance_sheet,natural_balance
     rows=posted_account_rows(company_id,db);summary=balance_sheet([(x.account_type,x[4],x[5]) for x in rows])
     detail=[{"code":x.code,"account":x.name,"account_type":x.account_type,"balance":str(natural_balance(x.account_type,x[4],x[5]))} for x in rows if x.account_type.lower() in {"asset","liability","equity"}]
@@ -1119,7 +1164,8 @@ def report_balance_sheet(company_id:int,db:Session=Depends(get_db)):
 
 
 @router.get("/reports/kpis")
-def report_kpis(company_id:int,db:Session=Depends(get_db)):
+def report_kpis(company_id:int,db:Session=Depends(get_db), principal=Depends(require_permission("reports:view"))):
+    require_company_access(principal, company_id)
     from app.domain.reporting_rules import percentage,days_outstanding
     sales=db.scalar(select(func.coalesce(func.sum(Invoice.total_amount),0)).where(Invoice.company_id==company_id,Invoice.invoice_type=="ar",Invoice.status!="void")) or Decimal("0")
     receivables=db.scalar(select(func.coalesce(func.sum(Invoice.total_amount-Invoice.paid_amount),0)).where(Invoice.company_id==company_id,Invoice.invoice_type=="ar",Invoice.status.in_(["open","partially_paid"]))) or Decimal("0")
@@ -1134,7 +1180,8 @@ def report_kpis(company_id:int,db:Session=Depends(get_db)):
 
 
 @router.get("/reports/sales-performance")
-def sales_performance(company_id:int,db:Session=Depends(get_db)):
+def sales_performance(company_id:int,db:Session=Depends(get_db), principal=Depends(require_permission("reports:view"))):
+    require_company_access(principal, company_id)
     q=(select(Party.id,Party.name,func.count(Invoice.id),func.coalesce(func.sum(Invoice.total_amount),0),func.coalesce(func.sum(Invoice.total_amount-Invoice.paid_amount),0))
        .join(Invoice,Invoice.party_id==Party.id).where(Invoice.company_id==company_id,Invoice.invoice_type=="ar",Invoice.status!="void")
        .group_by(Party.id,Party.name).order_by(func.sum(Invoice.total_amount).desc()))
@@ -1142,7 +1189,8 @@ def sales_performance(company_id:int,db:Session=Depends(get_db)):
 
 
 @router.get("/reports/procurement-performance")
-def procurement_performance(company_id:int,db:Session=Depends(get_db)):
+def procurement_performance(company_id:int,db:Session=Depends(get_db), principal=Depends(require_permission("reports:view"))):
+    require_company_access(principal, company_id)
     q=(select(Party.id,Party.name,func.count(PurchaseOrder.id),func.coalesce(func.sum(PurchaseOrder.total_amount),0))
        .join(PurchaseOrder,PurchaseOrder.supplier_id==Party.id).where(PurchaseOrder.company_id==company_id)
        .group_by(Party.id,Party.name).order_by(func.sum(PurchaseOrder.total_amount).desc()))
@@ -1150,7 +1198,8 @@ def procurement_performance(company_id:int,db:Session=Depends(get_db)):
 
 
 @router.get("/reports/inventory-summary")
-def inventory_summary(company_id:int,db:Session=Depends(get_db)):
+def inventory_summary(company_id:int,db:Session=Depends(get_db), principal=Depends(require_permission("reports:view"))):
+    require_company_access(principal, company_id)
     q=(select(Warehouse.id,Warehouse.name,func.count(InventoryBalance.item_id),func.coalesce(func.sum(InventoryBalance.on_hand_quantity),0),func.coalesce(func.sum(InventoryBalance.inventory_value),0))
        .join(InventoryBalance,InventoryBalance.warehouse_id==Warehouse.id).where(InventoryBalance.company_id==company_id)
        .group_by(Warehouse.id,Warehouse.name).order_by(Warehouse.name))
@@ -1158,7 +1207,8 @@ def inventory_summary(company_id:int,db:Session=Depends(get_db)):
 
 
 @router.get("/reports/integration-health")
-def integration_health(company_id:int,db:Session=Depends(get_db)):
+def integration_health(company_id:int,db:Session=Depends(get_db), principal=Depends(require_permission("reports:view"))):
+    require_company_access(principal, company_id)
     q=(select(IntegrationEvent.process_type,IntegrationEvent.status,func.count(IntegrationEvent.id)).where(IntegrationEvent.company_id==company_id).group_by(IntegrationEvent.process_type,IntegrationEvent.status))
     return [{"process_type":x[0],"status":x[1],"count":x[2]} for x in db.execute(q).all()]
 
@@ -1175,34 +1225,40 @@ def create_saved_report(data:SavedReportCreate,db:Session=Depends(get_db),princi
 
 
 @router.get("/reports/saved")
-def list_saved_reports(company_id:int,owner:str|None=None,db:Session=Depends(get_db)):
+def list_saved_reports(company_id:int,owner:str|None=None,db:Session=Depends(get_db), principal=Depends(require_permission("reports:view"))):
+    require_company_access(principal, company_id)
     q=select(SavedReport).where(SavedReport.company_id==company_id,SavedReport.active==True)
     if owner:q=q.where((SavedReport.owner==owner)|(SavedReport.shared==True))
     return [{"id":x.id,"name":x.name,"report_type":x.report_type,"parameters":json.loads(x.parameters_json),"owner":x.owner,"shared":x.shared} for x in db.scalars(q.order_by(SavedReport.name)).all()]
 
 
-def execute_report(db: Session, company_id: int, report_type: str, parameters: dict):
-    """Run a saved/report-run definition against posted company data and return serialisable results."""
+def execute_report(db: Session, company_id: int, report_type: str, parameters: dict, principal: dict):
+    """Run a saved/report-run definition against posted company data and return serialisable results.
+
+    The caller (record_report_run) has already tenant-checked the principal;
+    it is threaded through so the report endpoints' own checks pass with the
+    same identity instead of a Depends default.
+    """
     if report_type == "trial_balance":
-        result = trial_balance(company_id, db)
+        result = trial_balance(company_id, db, principal)
     elif report_type == "income_statement":
-        result = report_income_statement(company_id, db)
+        result = report_income_statement(company_id, db, principal)
     elif report_type == "balance_sheet":
-        result = report_balance_sheet(company_id, db)
+        result = report_balance_sheet(company_id, db, principal)
     elif report_type in {"ar_ageing", "ap_ageing"}:
         as_of = date.today()
         if parameters.get("as_of"):
             try: as_of = date.fromisoformat(str(parameters["as_of"]))
             except ValueError: raise HTTPException(400, "as_of must be an ISO date")
-        result = ageing(company_id, "ar" if report_type == "ar_ageing" else "ap", as_of, db)
+        result = ageing(company_id, "ar" if report_type == "ar_ageing" else "ap", as_of, db, principal)
     elif report_type == "sales_performance":
-        result = sales_performance(company_id, db)
+        result = sales_performance(company_id, db, principal)
     elif report_type == "procurement_performance":
-        result = procurement_performance(company_id, db)
+        result = procurement_performance(company_id, db, principal)
     elif report_type == "inventory_summary":
-        result = inventory_summary(company_id, db)
+        result = inventory_summary(company_id, db, principal)
     elif report_type == "integration_health":
-        result = integration_health(company_id, db)
+        result = integration_health(company_id, db, principal)
     else:
         raise HTTPException(400, f"Unsupported report type: {report_type}")
     rows = result.get("detail") if isinstance(result, dict) else result
@@ -1215,7 +1271,7 @@ def record_report_run(data:ReportRunCreate,db:Session=Depends(get_db),principal=
     try:validate_report_parameters(data.report_type,data.parameters)
     except ValueError as exc:raise HTTPException(400,str(exc))
     require_company_access(principal, data.company_id)
-    result, row_count = execute_report(db, data.company_id, data.report_type, data.parameters)
+    result, row_count = execute_report(db, data.company_id, data.report_type, data.parameters, principal)
     obj=ReportRun(company_id=data.company_id,report_type=data.report_type,parameters_json=json.dumps(data.parameters,sort_keys=True),
                   generated_by=str(principal["sub"]),row_count=row_count)
     db.add(obj);db.commit();db.refresh(obj)
@@ -1224,14 +1280,16 @@ def record_report_run(data:ReportRunCreate,db:Session=Depends(get_db),principal=
 
 
 @router.get("/reports/export/trial-balance.csv")
-def export_trial_balance(company_id:int,db:Session=Depends(get_db)):
+def export_trial_balance(company_id:int,db:Session=Depends(get_db), principal=Depends(require_permission("reports:view"))):
+    require_company_access(principal, company_id)
     from app.domain.reporting_rules import render_csv
-    data=trial_balance(company_id,db);csv=render_csv(["Code","Account","Debit","Credit","Balance"],[[x["code"],x["account"],x["debit"],x["credit"],x["balance"]] for x in data])
+    data=trial_balance(company_id,db,principal);csv=render_csv(["Code","Account","Debit","Credit","Balance"],[[x["code"],x["account"],x["debit"],x["credit"],x["balance"]] for x in data])
     return {"filename":f"trial-balance-{company_id}.csv","content_type":"text/csv","content":csv}
 
 
 @router.get("/reports/data-quality")
-def data_quality(company_id:int,db:Session=Depends(get_db)):
+def data_quality(company_id:int,db:Session=Depends(get_db), principal=Depends(require_permission("reports:view"))):
+    require_company_access(principal, company_id)
     findings=[]
     accounts_without_activity=db.scalars(select(Account).where(Account.company_id==company_id,~Account.id.in_(select(JournalLine.account_id)))).all()
     for x in accounts_without_activity:findings.append({"severity":"info","finding_type":"inactive_account","entity_type":"account","entity_id":str(x.id),"description":f"Account {x.code} has no journal activity"})
@@ -1259,20 +1317,26 @@ def ready_health(db:Session=Depends(get_db)):
 
 
 @router.get("/notifications")
-def list_notifications(company_id: int, user_id: int | None = None, db: Session = Depends(get_db)):
+def list_notifications(company_id: int, user_id: int | None = None, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     q = select(Notification).where(Notification.company_id == company_id)
     if user_id is not None:
         q = q.where(Notification.user_id == user_id)
     return db.scalars(q.order_by(Notification.created_at.desc())).all()
 
 @router.post("/notifications")
-def create_notification(company_id: int, title: str, body: str = "", user_id: int | None = None, db: Session = Depends(get_db)):
+def create_notification(company_id: int, title: str, body: str = "", user_id: int | None = None, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
+    require_company_access(principal, company_id)
+    if user_id is not None:
+        recipient = db.get(User, user_id)
+        if not recipient or recipient.company_id != company_id: raise HTTPException(404, "User not found for company")
     n = Notification(company_id=company_id, user_id=user_id, title=title, body=body)
     db.add(n); db.commit(); db.refresh(n)
     return n
 
 @router.get("/attachments")
-def list_attachments(company_id: int, entity_type: str | None = None, entity_id: str | None = None, db: Session = Depends(get_db)):
+def list_attachments(company_id: int, entity_type: str | None = None, entity_id: str | None = None, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     q = select(Attachment).where(Attachment.company_id == company_id)
     if entity_type:
         q = q.where(Attachment.entity_type == entity_type)
@@ -1281,13 +1345,15 @@ def list_attachments(company_id: int, entity_type: str | None = None, entity_id:
     return db.scalars(q.order_by(Attachment.uploaded_at.desc())).all()
 
 @router.post("/attachments")
-def create_attachment(company_id: int, entity_type: str, entity_id: str, filename: str, file_path: str, content_type: str = "application/octet-stream", uploaded_by: str = "system", db: Session = Depends(get_db)):
+def create_attachment(company_id: int, entity_type: str, entity_id: str, filename: str, file_path: str, content_type: str = "application/octet-stream", uploaded_by: str = "system", db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
+    require_company_access(principal, company_id)
     a = Attachment(company_id=company_id, entity_type=entity_type, entity_id=entity_id, filename=filename, file_path=file_path, content_type=content_type, uploaded_by=uploaded_by)
     db.add(a); db.commit(); db.refresh(a)
     return a
 
 @router.get("/invoices/export.csv")
-def export_invoices_csv(company_id: int, db: Session = Depends(get_db)):
+def export_invoices_csv(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     import csv, io
     buf = io.StringIO()
     w = csv.writer(buf)
@@ -1298,21 +1364,27 @@ def export_invoices_csv(company_id: int, db: Session = Depends(get_db)):
     return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=invoices.csv"})
 
 @router.get("/bank-reconciliations")
-def list_bank_reconciliations(company_id: int, db: Session = Depends(get_db)):
+def list_bank_reconciliations(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     return db.scalars(select(BankReconciliation).where(BankReconciliation.company_id == company_id).order_by(BankReconciliation.statement_date.desc())).all()
 
 @router.post("/bank-reconciliations")
-def create_bank_reconciliation(company_id: int, bank_account_id: int, statement_date: date, opening_balance: Decimal = Decimal("0"), closing_balance: Decimal = Decimal("0"), notes: str = "", db: Session = Depends(get_db)):
+def create_bank_reconciliation(company_id: int, bank_account_id: int, statement_date: date, opening_balance: Decimal = Decimal("0"), closing_balance: Decimal = Decimal("0"), notes: str = "", db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
+    require_company_access(principal, company_id)
+    bank = db.get(BankAccount, bank_account_id)
+    if not bank or bank.company_id != company_id: raise HTTPException(404, "Bank account not found for company")
     r = BankReconciliation(company_id=company_id, bank_account_id=bank_account_id, statement_date=statement_date, opening_balance=opening_balance, closing_balance=closing_balance, notes=notes)
     db.add(r); db.commit(); db.refresh(r)
     return r
 
 @router.get("/fixed-assets")
-def list_fixed_assets(company_id: int, db: Session = Depends(get_db)):
+def list_fixed_assets(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     return db.scalars(select(FixedAsset).where(FixedAsset.company_id == company_id).order_by(FixedAsset.code)).all()
 
 @router.post("/fixed-assets")
-def create_fixed_asset(company_id: int, code: str, name: str, purchase_date: date, cost: Decimal, useful_life_months: int = 60, salvage_value: Decimal = Decimal("0"), category: str = "", db: Session = Depends(get_db)):
+def create_fixed_asset(company_id: int, code: str, name: str, purchase_date: date, cost: Decimal, useful_life_months: int = 60, salvage_value: Decimal = Decimal("0"), category: str = "", db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
+    require_company_access(principal, company_id)
     a = FixedAsset(company_id=company_id, code=code, name=name, purchase_date=purchase_date, cost=cost, useful_life_months=useful_life_months, salvage_value=salvage_value, category=category)
     db.add(a); db.commit(); db.refresh(a)
     return a
@@ -1968,7 +2040,8 @@ def change_password(data:ChangePasswordRequest,db:Session=Depends(get_db), princ
     return {"changed":True,"must_change_password":False}
 
 @router.get("/search")
-def search_endpoint(company_id: int, q: str = "", limit: int = 20, db: Session = Depends(get_db)):
+def search_endpoint(company_id: int, q: str = "", limit: int = 20, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     from app.services.search import global_search
     return global_search(db, company_id, q, limit)
 
@@ -1987,7 +2060,7 @@ def list_approvals(company_id: int, status: str | None = None, db: Session = Dep
 
 @router.post("/approvals")
 def request_approval(data:ApprovalCreate,db:Session=Depends(get_db),principal=Depends(require_permission("data:write"))):
-    if int(principal['company_id'])!=data.company_id:raise HTTPException(403,"Cross-company approval denied")
+    require_company_access(principal, data.company_id)
     obj=ApprovalRecord(company_id=data.company_id,entity_type=data.entity_type,entity_id=data.entity_id,action=data.action,requested_by=str(principal['sub']),reason=data.reason)
     db.add(obj);db.commit();db.refresh(obj);return {"id":obj.id,"status":obj.status,"version":obj.version}
 
@@ -1996,7 +2069,7 @@ def request_approval(data:ApprovalCreate,db:Session=Depends(get_db),principal=De
 def approve_action(approval_id:int,data:ApprovalDecision,db:Session=Depends(get_db),principal=Depends(require_permission("data:approve"))):
     obj=db.get(ApprovalRecord,approval_id)
     if not obj:raise HTTPException(404,"Approval not found")
-    if obj.company_id!=int(principal['company_id']):raise HTTPException(403,"Cross-company approval denied")
+    require_company_access(principal, obj.company_id)
     if obj.status!="pending":raise HTTPException(409,"Approval is no longer pending")
     try:
         require_distinct_actor(obj.requested_by,str(principal['sub']),obj.action);obj.version=require_version(data.expected_version,obj.version)
@@ -2007,12 +2080,15 @@ def approve_action(approval_id:int,data:ApprovalDecision,db:Session=Depends(get_
 
 # --- Manufacturing / MRP ---
 @router.get("/bill-of-materials")
-def list_boms(company_id: int, db: Session = Depends(get_db)):
+def list_boms(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     return db.scalars(select(BillOfMaterial).where(BillOfMaterial.company_id == company_id).order_by(BillOfMaterial.created_at.desc())).all()
 
 @router.post("/bill-of-materials")
 def create_bom(data: BillOfMaterialCreate, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
-    if int(principal['company_id']) != data.company_id: raise HTTPException(403, "Cross-company access denied")
+    require_company_access(principal, data.company_id)
+    item = db.get(Item, data.item_id)
+    if not item or item.company_id != data.company_id: raise HTTPException(404, "Item not found for company")
     bom = BillOfMaterial(company_id=data.company_id, item_id=data.item_id, revision=data.revision, description=data.description)
     db.add(bom); db.commit(); db.refresh(bom)
     return bom
@@ -2021,13 +2097,16 @@ def create_bom(data: BillOfMaterialCreate, db: Session = Depends(get_db), princi
 def add_bom_line(bom_id: int, data: BillOfMaterialLineCreate, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
     bom = db.get(BillOfMaterial, bom_id)
     if not bom: raise HTTPException(404, "BOM not found")
-    if int(principal['company_id']) != bom.company_id: raise HTTPException(403, "Cross-company access denied")
+    require_company_access(principal, bom.company_id)
+    component = db.get(Item, data.component_id)
+    if not component or component.company_id != bom.company_id: raise HTTPException(404, "Component item not found for company")
     line = BillOfMaterialLine(bom_id=bom_id, component_id=data.component_id, quantity=data.quantity)
     db.add(line); db.commit(); db.refresh(line)
     return line
 
 @router.get("/work-orders")
-def list_work_orders(company_id: int, db: Session = Depends(get_db)):
+def list_work_orders(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     return db.scalars(select(WorkOrder).where(WorkOrder.company_id == company_id).order_by(WorkOrder.created_at.desc())).all()
 
 @router.post("/work-orders")
@@ -2043,12 +2122,13 @@ def create_work_order(data: WorkOrderCreate, db: Session = Depends(get_db), prin
 
 # --- Projects ---
 @router.get("/projects")
-def list_projects(company_id: int, db: Session = Depends(get_db)):
+def list_projects(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     return db.scalars(select(Project).where(Project.company_id == company_id).order_by(Project.created_at.desc())).all()
 
 @router.post("/projects")
 def create_project(data: ProjectCreate, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
-    if int(principal['company_id']) != data.company_id: raise HTTPException(403, "Cross-company access denied")
+    require_company_access(principal, data.company_id)
     p = Project(company_id=data.company_id, code=data.code, name=data.name, description=data.description,
                 start_date=data.start_date, end_date=data.end_date, status=data.status, budget=data.budget)
     db.add(p); db.commit(); db.refresh(p)
@@ -2063,7 +2143,7 @@ def list_project_tasks(project_id: int, db: Session = Depends(get_db), principal
 def create_project_task(project_id: int, data: ProjectTaskCreate, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
     project = db.get(Project, project_id)
     if not project: raise HTTPException(404, "Project not found")
-    if int(principal['company_id']) != project.company_id: raise HTTPException(403, "Cross-company access denied")
+    require_company_access(principal, project.company_id)
     task = ProjectTask(project_id=project_id, name=data.name, description=data.description, order=data.order,
                        status=data.status, assigned_to=data.assigned_to, due_date=data.due_date,
                        estimated_hours=data.estimated_hours, actual_hours=data.actual_hours)
@@ -2072,12 +2152,13 @@ def create_project_task(project_id: int, data: ProjectTaskCreate, db: Session = 
 
 # --- Maintenance / Assets ---
 @router.get("/maintenance-assets")
-def list_maintenance_assets(company_id: int, db: Session = Depends(get_db)):
+def list_maintenance_assets(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     return db.scalars(select(MaintenanceAsset).where(MaintenanceAsset.company_id == company_id).order_by(MaintenanceAsset.created_at.desc())).all()
 
 @router.post("/maintenance-assets")
 def create_maintenance_asset(data: MaintenanceAssetCreate, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
-    if int(principal['company_id']) != data.company_id: raise HTTPException(403, "Cross-company access denied")
+    require_company_access(principal, data.company_id)
     a = MaintenanceAsset(company_id=data.company_id, code=data.code, name=data.name, category=data.category,
                          purchase_date=data.purchase_date, warranty_expiry=data.warranty_expiry,
                          location=data.location, status=data.status)
@@ -2085,12 +2166,15 @@ def create_maintenance_asset(data: MaintenanceAssetCreate, db: Session = Depends
     return a
 
 @router.get("/maintenance-work-orders")
-def list_maintenance_work_orders(company_id: int, db: Session = Depends(get_db)):
+def list_maintenance_work_orders(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     return db.scalars(select(MaintenanceWorkOrder).where(MaintenanceWorkOrder.company_id == company_id).order_by(MaintenanceWorkOrder.created_at.desc())).all()
 
 @router.post("/maintenance-work-orders")
 def create_maintenance_work_order(data: MaintenanceWorkOrderCreate, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
-    if int(principal['company_id']) != data.company_id: raise HTTPException(403, "Cross-company access denied")
+    require_company_access(principal, data.company_id)
+    asset = db.get(MaintenanceAsset, data.asset_id)
+    if not asset or asset.company_id != data.company_id: raise HTTPException(404, "Asset not found for company")
     wo = MaintenanceWorkOrder(company_id=data.company_id, number=data.number, asset_id=data.asset_id,
                               requested_by=data.requested_by, work_description=data.work_description,
                               status=data.status, priority=data.priority, requested_date=data.requested_date)
@@ -2099,24 +2183,29 @@ def create_maintenance_work_order(data: MaintenanceWorkOrderCreate, db: Session 
 
 # --- Finance / Consolidation & Treasury ---
 @router.get("/ledger-consolidations")
-def list_ledger_consolidations(company_id: int, db: Session = Depends(get_db)):
+def list_ledger_consolidations(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     return db.scalars(select(LedgerConsolidation).where(LedgerConsolidation.company_id == company_id).order_by(LedgerConsolidation.created_at.desc())).all()
 
 @router.post("/ledger-consolidations")
 def create_ledger_consolidation(data: LedgerConsolidationCreate, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
-    if int(principal['company_id']) != data.company_id: raise HTTPException(403, "Cross-company access denied")
+    require_company_access(principal, data.company_id)
     c = LedgerConsolidation(company_id=data.company_id, period_start=data.period_start, period_end=data.period_end,
                             status=data.status, notes=data.notes)
     db.add(c); db.commit(); db.refresh(c)
     return c
 
 @router.get("/treasury-accounts")
-def list_treasury_accounts(company_id: int, db: Session = Depends(get_db)):
+def list_treasury_accounts(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     return db.scalars(select(TreasuryAccount).where(TreasuryAccount.company_id == company_id).order_by(TreasuryAccount.created_at.desc())).all()
 
 @router.post("/treasury-accounts")
 def create_treasury_account(data: TreasuryAccountCreate, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
-    if int(principal['company_id']) != data.company_id: raise HTTPException(403, "Cross-company access denied")
+    require_company_access(principal, data.company_id)
+    if data.bank_account_id is not None:
+        bank = db.get(BankAccount, data.bank_account_id)
+        if not bank or bank.company_id != data.company_id: raise HTTPException(404, "Bank account not found for company")
     t = TreasuryAccount(company_id=data.company_id, code=data.code, name=data.name, currency=data.currency,
                         balance=data.balance, account_type=data.account_type, bank_account_id=data.bank_account_id,
                         active=data.active)
@@ -2125,7 +2214,8 @@ def create_treasury_account(data: TreasuryAccountCreate, db: Session = Depends(g
 
 # --- Phase 4: exports, landed cost, report scheduling ---
 @router.get("/invoices/export.xlsx")
-def export_invoices_xlsx(company_id: int, db: Session = Depends(get_db)):
+def export_invoices_xlsx(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     from openpyxl import Workbook
     from io import BytesIO
     wb = Workbook(); ws = wb.active; ws.title = "Invoices"
@@ -2436,9 +2526,12 @@ def _document_pdf_response(db: Session, obj_type: str, obj_id: int, principal: d
     else:
         raise HTTPException(400, 'Unknown document type')
     if not obj: raise HTTPException(404, f'{doc_type} not found')
-    if principal is not None:
-        require_company_access(principal, obj.company_id)
+    if principal is None:
+        raise HTTPException(403, "Cross-company access denied")
+    require_company_access(principal, obj.company_id)
     Party_obj = db.get(Party, party_id)
+    if Party_obj is not None and Party_obj.company_id != obj.company_id:
+        Party_obj = None
     Company_obj = db.get(Company, obj.company_id)
     lines = []
     for idx, line in enumerate(obj.lines or [], start=1):
@@ -2506,12 +2599,13 @@ def send_po_email(order_id: int, data: SendInvoiceEmailRequest, db: Session = De
     return send_email(db, info['company'].name, info['obj'].number, 'Purchase Order', data.to_email, subj, body, info['buf'].getvalue(), info['file_name'])
 
 @router.get("/landed-costs")
-def list_landed_costs(company_id: int, db: Session = Depends(get_db)):
+def list_landed_costs(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     return db.scalars(select(LandedCost).where(LandedCost.company_id == company_id).order_by(LandedCost.allocated_at.desc())).all()
 
 @router.post("/landed-costs")
 def create_landed_cost(data: LandedCostCreate, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
-    if int(principal['company_id']) != data.company_id: raise HTTPException(403, "Cross-company access denied")
+    require_company_access(principal, data.company_id)
     po = db.get(PurchaseOrder, data.purchase_order_id)
     if not po or po.company_id != data.company_id: raise HTTPException(404, "Purchase order not found")
     lc = LandedCost(company_id=data.company_id, purchase_order_id=data.purchase_order_id, description=data.description,
@@ -2523,7 +2617,7 @@ def create_landed_cost(data: LandedCostCreate, db: Session = Depends(get_db), pr
 def schedule_saved_report(report_id: int, schedule_cron: str = Query(min_length=5, max_length=80), db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
     r = db.get(SavedReport, report_id)
     if not r: raise HTTPException(404, "Report not found")
-    if int(principal['company_id']) != r.company_id: raise HTTPException(403, "Cross-company access denied")
+    require_company_access(principal, r.company_id)
     r.schedule_cron = schedule_cron; db.commit(); db.refresh(r)
     return {"id": r.id, "schedule_cron": r.schedule_cron}
 
