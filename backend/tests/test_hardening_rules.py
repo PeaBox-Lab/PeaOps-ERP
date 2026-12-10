@@ -97,3 +97,34 @@ def test_every_nonpublic_route_has_principal_dependency():
              if "principal" not in [a.arg for a in node.args.args]:
                  missing.append(f"{d.func.attr.upper()} {path} ({node.name})")
  assert not missing, "Endpoints without principal dependency: " + "; ".join(sorted(missing))
+
+def test_secretbox_roundtrip_and_legacy_passthrough():
+ from app.security.secretbox import decrypt_secret, encrypt_secret
+ assert encrypt_secret("") == ""
+ assert encrypt_secret(None) is None
+ # Legacy plaintext (pre-encryption rows) passes through untouched.
+ assert decrypt_secret("legacy-password") == "legacy-password"
+ assert decrypt_secret("") == ""
+ assert decrypt_secret(None) is None
+ token = encrypt_secret("s3cr3t-value")
+ assert token != "s3cr3t-value" and token.startswith("enc:v1:")
+ assert decrypt_secret(token) == "s3cr3t-value"
+ # Re-encrypting an already-encrypted value is a no-op (update flows).
+ assert encrypt_secret(token) == token
+
+def test_rate_limiter_returns_429_for_login_spam():
+ import uuid
+ from fastapi.testclient import TestClient
+ from app.core.db import SessionLocal
+ from app.domain.models import Company
+ from app.main import app
+ with SessionLocal() as db:
+     company = Company(code=f"RL-{uuid.uuid4().hex[:8]}".upper(), name="RL", base_currency="INR")
+     db.add(company); db.commit(); company_id = company.id
+ c = TestClient(app)
+ codes = []
+ for _ in range(12):
+     r = c.post("/api/v1/auth/login", json={"company_id": company_id, "username": "ghost", "password": "whatever123"})
+     codes.append(r.status_code)
+ assert codes[:10] == [401] * 10, codes
+ assert codes[10] == 429 and codes[11] == 429, codes

@@ -795,7 +795,7 @@ class User(Base):
     locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-    mfa_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    mfa_secret: Mapped[str | None] = mapped_column(String(255), nullable=True)
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
 
@@ -1071,7 +1071,7 @@ class SmtpSetting(Base):
     host: Mapped[str] = mapped_column(String(300), default="")
     port: Mapped[int] = mapped_column(default=587)
     username: Mapped[str] = mapped_column(String(300), default="")
-    password: Mapped[str] = mapped_column(String(300), default="")
+    password: Mapped[str] = mapped_column(String(1000), default="")
     from_address: Mapped[str] = mapped_column(String(300), default="")
     use_tls: Mapped[bool] = mapped_column(Boolean, default=True)
     active: Mapped[bool] = mapped_column(Boolean, default=False)

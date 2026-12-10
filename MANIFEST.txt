@@ -30,6 +30,7 @@
 ./backend/alembic/versions/20261203_0011_peawork_expense_claims.py
 ./backend/alembic/versions/20261204_0022_crm_depth.py
 ./backend/alembic/versions/20261205_0023_opportunity_stage.py
+./backend/alembic/versions/20261205_0024_widen_secrets.py
 ./backend/app/__init__.py
 ./backend/app/api/__init__.py
 ./backend/app/api/finance_routes.py
@@ -62,6 +63,7 @@
 ./backend/app/security/middleware.py
 ./backend/app/security/policy.py
 ./backend/app/security/rules.py
+./backend/app/security/secretbox.py
 ./backend/app/security/service.py
 ./backend/app/security/sod.py
 ./backend/app/services/email_sender.py

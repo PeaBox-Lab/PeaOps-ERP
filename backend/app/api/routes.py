@@ -14,6 +14,7 @@ from app.core.config import settings
 from app.security.rules import hash_password, verify_password, create_access_token, normalize_permissions, create_refresh_token, hash_refresh_token, decode_access_token, validate_password
 from app.security.service import permissions_for_user, require_permission, is_wildcard, principal_from_token, current_principal
 from app.security.sod import validate_role_permissions, require_distinct_actor, require_version, require_approved_record
+from app.security.secretbox import decrypt_secret, encrypt_secret
 from app.security.mfa import generate_secret, verify_totp
 from app.services.pdf_maker import build_document, pdf_text
 from app.services.email_sender import send_email
@@ -1584,7 +1585,7 @@ def login(data:LoginRequest,db:Session=Depends(get_db)):
         db.add(SecurityEvent(company_id=data.company_id,event_type="login",username=data.username,outcome="denied",details="invalid credentials or locked account"));db.commit()
         raise HTTPException(401,"Invalid credentials or account unavailable")
     if user.mfa_enabled:
-        if not data.mfa_code or not user.mfa_secret or not verify_totp(user.mfa_secret, data.mfa_code):
+        if not data.mfa_code or not user.mfa_secret or not verify_totp(decrypt_secret(user.mfa_secret), data.mfa_code):
             # Failed MFA attempts count toward the same lockout as bad passwords.
             user.failed_login_count+=1
             if user.failed_login_count>=5:user.locked_until=now+timedelta(minutes=15)
@@ -1619,7 +1620,7 @@ def setup_mfa(company_id: int | None = None, db: Session = Depends(get_db), prin
     if user.mfa_enabled:
         raise HTTPException(409, "MFA is already enabled; reset it before enrolling again")
     secret = generate_secret()
-    user.mfa_secret = secret
+    user.mfa_secret = encrypt_secret(secret)
     db.add(SecurityEvent(company_id=user.company_id, event_type="mfa_setup", username=user.username,
                          outcome="success", details="pending verification"))
     db.commit(); db.refresh(user)
@@ -1632,7 +1633,7 @@ def verify_mfa(company_id: int | None = None, code: str = Query(...), db: Sessio
     user = _mfa_user(db, principal, company_id)
     if not user.mfa_secret or user.mfa_enabled:
         raise HTTPException(400, "No pending MFA setup for this account")
-    if not verify_totp(user.mfa_secret, code):
+    if not verify_totp(decrypt_secret(user.mfa_secret), code):
         raise HTTPException(401, "Invalid TOTP code")
     user.mfa_enabled = True
     user.failed_login_count = 0; user.locked_until = None; user.last_login_at = utcnow()
@@ -1940,6 +1941,8 @@ def update_smtp_settings(data: SmtpSettingCreate, db: Session = Depends(get_db),
     payload = data.model_dump()
     if obj and not payload.get("password"):
         payload.pop("password", None)
+    if payload.get("password"):
+        payload["password"] = encrypt_secret(payload["password"])
     if not obj:
         obj = SmtpSetting(**payload)
         db.add(obj)
@@ -1961,6 +1964,8 @@ def update_sso_settings(data: SsoSettingCreate, db: Session = Depends(get_db), p
     payload = data.model_dump()
     if obj and not payload.get("client_secret"):
         payload.pop("client_secret", None)
+    if payload.get("client_secret"):
+        payload["client_secret"] = encrypt_secret(payload["client_secret"])
     if not obj:
         obj = SsoSetting(**payload)
         db.add(obj)
@@ -1991,7 +1996,7 @@ def sso_callback(code: str, state: str = Query(...), db: Session = Depends(get_d
     try:
         verifier, nonce = validate_state(state, settings.secret_key, obj.issuer, obj.client_id,
                                          obj.redirect_uri)
-        tokens = exchange_code(obj.issuer, obj.client_id, obj.client_secret, obj.redirect_uri, code,
+        tokens = exchange_code(obj.issuer, obj.client_id, decrypt_secret(obj.client_secret), obj.redirect_uri, code,
                                code_verifier=verifier, nonce=nonce)
         info = userinfo(obj.issuer, tokens["access_token"])
     except (ValueError, KeyError) as exc:
@@ -2330,7 +2335,7 @@ def send_invoice_email(invoice_id: int, data: SendInvoiceEmailRequest, db: Sessi
     smtp_host = env_smtp or db_smtp.host
     smtp_port = settings.smtp_port if env_smtp else db_smtp.port
     smtp_user = settings.smtp_username if env_smtp else db_smtp.username
-    smtp_pass = settings.smtp_password if env_smtp else db_smtp.password
+    smtp_pass = settings.smtp_password if env_smtp else decrypt_secret(db_smtp.password)
     smtp_from = (settings.smtp_from or settings.smtp_username) if env_smtp else (db_smtp.from_address or db_smtp.username)
     smtp_tls = settings.smtp_tls if env_smtp else db_smtp.use_tls
 

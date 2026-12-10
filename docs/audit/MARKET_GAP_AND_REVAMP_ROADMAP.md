@@ -263,6 +263,18 @@ item/component, maintenance asset, treasury/payment/reconciliation bank
 accounts, bank-account GL and notification recipients; PDF helper fails
 closed. `execute_report` threads the validated principal to report
 endpoints it calls internally. Suite at 187 tests.
+
+**Done later 2026-12-10 (secrets & rate limiting):** SMTP/SSO/MFA secrets
+encrypted at rest via `app/security/secretbox.py` (Fernet, key derived from
+`PEAOPS_SECRET_KEY`, `enc:v1:` prefix, legacy plaintext readable) with
+column widening in `20261205_0024` (verified up/down/up). Rate limiting
+expanded to MFA, change-password, switch-company, SSO callback,
+bulk-import, DSR delete, send-email, PeaWork operate and export rules,
+keyed per (rule, IP, account), proxy-header-aware only when
+`PEAOPS_TRUST_PROXY_HEADERS` is set, bounded/pruned buckets, and correct
+429 responses. Redis-backed limiting stays Phase 4 (needs a compose
+service; rule set in `core/rate_limit.py` is the preserved contract).
+Suite at 191 tests.
 1. Sweep legacy `routes.py`: per-endpoint `require_permission` +
    `require_company_access`/`entity_for_company` on every route; validate
    every foreign ID against the company (BOM, maintenance, treasury,

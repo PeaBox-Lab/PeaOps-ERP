@@ -1,6 +1,14 @@
 
 # Changelog
 
+## Unreleased — Phase 2B secrets encryption & rate-limit expansion
+### Fixed
+- Secrets at rest: SMTP password, SSO client secret and MFA TOTP secrets are now Fernet-encrypted under a key derived from `PEAOPS_SECRET_KEY` (`app/security/secretbox.py`, `enc:v1:` prefix, legacy plaintext rows still readable and upgraded on next save). Migration `20261205_0024` widens the affected columns. Note: rotating `PEAOPS_SECRET_KEY` makes stored secrets undecryptable — treat it as a credential-rotation event.
+- Rate limiting: expanded beyond login/refresh to MFA verify/reset/setup, change-password, switch-company, SSO callback, bulk-import, DSR delete, document send-email, PeaWork operate endpoints and exports; keys are per (rule, client IP, account), `X-Forwarded-For` is honoured only with `PEAOPS_TRUST_PROXY_HEADERS`, buckets are pruned/bounded, and limits now correctly return **429** (previously an exception raised inside middleware).
+
+### Changed
+- Backend suite expanded from 187 to 191 passing tests. Redis-backed limiting remains a Phase 4 item (documented in `core/rate_limit.py`); rules above are the contract it must preserve.
+
 ## Unreleased — Phase 2B legacy-route authorization sweep
 ### Fixed
 - Every non-public endpoint in `backend/app/api/routes.py` now has an endpoint-level permission dependency and tenant check (69 endpoints previously relied solely on the middleware fallback), with domain permissions mirroring the central policy (e.g. `finance:configure` for fiscal/bank/number-sequence masters, `reports:view` for report reads). An AST coverage test gates this permanently.

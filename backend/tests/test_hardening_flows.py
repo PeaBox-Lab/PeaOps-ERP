@@ -305,3 +305,49 @@ def test_mfa_failures_count_toward_lockout():
     r = client.post("/api/v1/auth/login", json={
         "company_id": company_id, "username": "admin", "password": PASSWORD, "mfa_code": totp_code(secret)})
     assert r.status_code == 401, r.text
+
+
+def test_platform_secrets_are_encrypted_at_rest():
+    """Regression (2026-12-10 audit): SMTP password and SSO client secret
+    were stored verbatim; a DB leak yielded live credentials. They must be
+    stored encrypted (decryptable by the app, never returned by the API)."""
+    from sqlalchemy import select
+
+    from app.domain.models import SmtpSetting, SsoSetting
+
+    super_id, _ = _seed_company("SECSTORE", perms=("super_admin:*",))
+    headers = _auth(super_id)
+
+    r = client.put("/api/v1/admin/smtp-settings", json={
+        "host": "smtp.example.com", "port": 587, "username": "mailer", "password": "smtp-secret-pw",
+        "from_address": "erp@example.com", "use_tls": True, "active": True,
+    }, headers=headers)
+    assert r.status_code == 200, r.text
+    assert "password" not in r.json()
+
+    r = client.put("/api/v1/admin/sso-settings", json={
+        "issuer": "https://idp.example.com", "client_id": "peaops", "client_secret": "sso-secret-value",
+        "redirect_uri": "https://erp.example.com/callback", "scopes": "openid", "active": True,
+    }, headers=headers)
+    assert r.status_code == 200, r.text
+    assert "client_secret" not in r.json()
+
+    with SessionLocal() as db:
+        smtp = db.scalar(select(SmtpSetting))
+        assert smtp.password.startswith("enc:v1:") and "smtp-secret-pw" not in smtp.password
+        sso = db.scalar(select(SsoSetting))
+        assert sso.client_secret.startswith("enc:v1:") and "sso-secret-value" not in sso.client_secret
+
+
+def test_mfa_verify_is_rate_limited_per_account():
+    """Credential-adjacent endpoints beyond login/refresh are limited too:
+    repeated MFA verify attempts from one account/IP must eventually 429."""
+    company_id, _ = _seed_company("MFARL")
+    headers = _auth(company_id)
+    client.get("/api/v1/auth/mfa/setup", headers=headers)
+
+    codes = []
+    for _ in range(12):
+        r = client.post("/api/v1/auth/mfa/verify", params={"code": "000000"}, headers=headers)
+        codes.append(r.status_code)
+    assert 429 in codes, codes
