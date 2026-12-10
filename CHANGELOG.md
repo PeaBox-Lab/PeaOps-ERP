@@ -1,6 +1,16 @@
 
 # Changelog
 
+## Unreleased — Phase 2C inventory reversal and manufacturing postings
+### Added
+- Goods-receipt voiding (`POST /goods-receipts/{id}/void`): restores PO received quantities and order status, reverses the receipt's inventory value, writes an auditable `receipt_void` movement, and refuses (409) when the stock was already consumed or the receipt has a posted GL journal (reverse it first).
+- Sales-delivery voiding (`POST /sales-deliveries/{id}/void`): returns issued stock at its original cost and reopens the order to `confirmed`/`partially_delivered`; refused when the order is invoiced or the delivery was already voided.
+- Manufacturing postings: `POST /work-orders/{id}/issue` consumes BOM components only (404 for non-BOM items), validates stock, accumulates WIP cost (new `work_orders.wip_cost`, migration `20261205_0027`); `POST /work-orders/{id}/receipt` produces finished goods at average WIP unit cost, records any rounding variance, and completes the order.
+- Frontend actions: void goods receipt, void delivery, issue components (line editor), receive finished goods.
+
+### Changed
+- Backend suite expanded from 206 to 210 passing tests. Manufacturing GL journals (WIP/COGS posting profiles) remain a follow-up; postings are inventory-costed and audited.
+
 ## Unreleased — Phase 2C document lifecycle (cancel transitions)
 ### Added
 - Cancel endpoints for operational documents with state guards and audit events: sales quotes (`draft`/`sent`), sales orders (`draft`/`confirmed`), purchase requests (`draft`/`submitted`), RFQs (`draft`/`issued`), purchase orders (`draft`/`confirmed`), stock transfers (`draft` only — posted transfers are immutable here), and work orders (`draft`/`planned`/`released`). Documents already delivered/received/posted/completed reject cancellation with 409; cross-tenant attempts 403. Frontend Cancel actions added on all seven pages.

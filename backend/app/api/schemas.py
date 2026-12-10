@@ -464,6 +464,22 @@ class ProjectCreate(BaseModel):
     status: str = "planning"
     budget: Decimal = Field(default=Decimal("0"), ge=0)
 
+class WorkOrderIssueLine(BaseModel):
+    item_id: int
+    quantity: Decimal = Field(gt=0)
+
+
+class WorkOrderIssue(BaseModel):
+    warehouse_id: int
+    lines: list[WorkOrderIssueLine] = Field(min_length=1)
+    notes: str = ""
+
+
+class WorkOrderReceipt(BaseModel):
+    warehouse_id: int
+    notes: str = ""
+
+
 class ProjectMilestoneCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     due_date: date | None = None

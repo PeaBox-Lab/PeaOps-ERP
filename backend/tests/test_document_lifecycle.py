@@ -1,13 +1,15 @@
 """Phase 2C document-lifecycle coverage: cancel transitions for operational documents."""
 import uuid
 from datetime import date
+from decimal import Decimal
 
 from fastapi.testclient import TestClient
 
 from app.core.db import SessionLocal
 from app.domain.models import (
-    AuditEvent, BillOfMaterial, Company, Item, Party, PurchaseOrder, Role,
-    RolePermission, SalesOrder, StockTransfer, User, UserRole, Warehouse, WorkOrder,
+    AuditEvent, BillOfMaterial, BillOfMaterialLine, Company, InventoryBalance,
+    Item, JournalEntry, Party, PurchaseOrder, Role, RolePermission, SalesOrder,
+    StockTransfer, User, UserRole, Warehouse, WorkOrder,
 )
 from app.main import app
 from app.security.rules import hash_password
@@ -33,13 +35,16 @@ def _seed(prefix: str):
                          name="Lifecycle Customer", credit_limit=10_000_000)
         supplier = Party(company_id=company.id, party_type="supplier", code=f"SUP-{suffix}", name="Lifecycle Supplier")
         item = Item(company_id=company.id, sku=f"SKU-{suffix}", name="Widget", unit="EA")
+        component = Item(company_id=company.id, sku=f"CMP-{suffix}", name="Component", unit="EA")
         wh1 = Warehouse(company_id=company.id, code=f"WH1-{suffix}", name="Main")
         wh2 = Warehouse(company_id=company.id, code=f"WH2-{suffix}", name="Overflow")
-        db.add_all([customer, supplier, item, wh1, wh2]); db.flush()
+        db.add_all([customer, supplier, item, component, wh1, wh2]); db.flush()
         bom = BillOfMaterial(company_id=company.id, item_id=item.id, revision=1)
-        db.add(bom); db.commit()
+        db.add(bom); db.flush()
+        db.add(BillOfMaterialLine(bom_id=bom.id, component_id=component.id, quantity=3))
+        db.commit()
         ids = {"customer": customer.id, "supplier": supplier.id, "item": item.id,
-               "wh1": wh1.id, "wh2": wh2.id, "bom": bom.id, "admin": user.id}
+               "component": component.id, "wh1": wh1.id, "wh2": wh2.id, "bom": bom.id, "admin": user.id}
         return company.id, suffix, ids
 
 
@@ -187,3 +192,178 @@ def test_stock_transfer_and_work_order_cancel():
         db.add(completed); db.commit()
         completed_id = completed.id
     assert client.post(f"/api/v1/work-orders/{completed_id}/cancel", json={}, headers=headers).status_code == 409
+
+
+# --- GRN / delivery voiding and work-order issue/receipt (Phase 2C) ---
+def _balance(company_id, item_id, warehouse_id):
+    with SessionLocal() as db:
+        row = db.query(InventoryBalance).filter_by(
+            company_id=company_id, item_id=item_id, warehouse_id=warehouse_id).first()
+        return (Decimal(row.on_hand_quantity), Decimal(row.inventory_value)) if row else (Decimal("0"), Decimal("0"))
+
+
+def _receive(company_id, suffix, ids, headers, item_id, quantity, unit_price="20"):
+    from app.domain.models import PurchaseOrderLine
+
+    po = client.post("/api/v1/purchase-orders", json={
+        "company_id": company_id, "supplier_id": ids["supplier"], "number": f"PO-{suffix}-{uuid.uuid4().hex[:4]}",
+        "order_date": TODAY, "promised_date": TODAY,
+        "lines": [{"item_id": item_id, "description": "Stock", "quantity": quantity,
+                   "unit_price": unit_price, "tax_rate": 0}],
+    }, headers=headers)
+    assert po.status_code == 200, po.text
+    po_id = po.json()["id"]
+    assert client.post(f"/api/v1/purchase-orders/{po_id}/confirm", json={}, headers=headers).status_code == 200
+    with SessionLocal() as db:
+        line_id = db.query(PurchaseOrderLine).filter_by(order_id=po_id).one().id
+    receipt = client.post(f"/api/v1/purchase-orders/{po_id}/receipts", json={
+        "number": f"GRN-{suffix}-{uuid.uuid4().hex[:4]}", "receipt_date": TODAY,
+        "warehouse_id": ids["wh1"], "lines": [{"purchase_order_line_id": line_id, "quantity": quantity}],
+    }, headers=headers)
+    assert receipt.status_code == 200, receipt.text
+    return po_id, receipt.json()["id"], line_id
+
+
+def test_void_goods_receipt_restores_stock_and_po_quantity():
+    from app.domain.models import PurchaseOrderLine
+
+    company_id, suffix, ids = _seed("VG")
+    other_id, _, _ = _seed("VGO")
+    headers, other_headers = _auth(company_id), _auth(other_id)
+    po_id, receipt_id, line_id = _receive(company_id, suffix, ids, headers, ids["item"], 5)
+
+    on_hand, value = _balance(company_id, ids["item"], ids["wh1"])
+    assert on_hand == 5 and value == Decimal("100.00")
+    with SessionLocal() as db:
+        assert Decimal(db.get(PurchaseOrderLine, line_id).received_quantity) == 5
+
+    assert client.post(f"/api/v1/goods-receipts/{receipt_id}/void", json={}, headers=other_headers).status_code == 403
+
+    voided = client.post(f"/api/v1/goods-receipts/{receipt_id}/void", json={}, headers=headers)
+    assert voided.status_code == 200, voided.text
+    assert voided.json()["status"] == "voided"
+    on_hand, value = _balance(company_id, ids["item"], ids["wh1"])
+    assert on_hand == 0 and value == Decimal("0")
+    with SessionLocal() as db:
+        assert Decimal(db.get(PurchaseOrderLine, line_id).received_quantity) == 0
+        assert db.get(PurchaseOrder, po_id).status == "confirmed"
+
+    assert client.post(f"/api/v1/goods-receipts/{receipt_id}/void", json={}, headers=headers).status_code == 409
+
+
+def test_void_goods_receipt_blocked_by_consumed_stock_and_posted_gl():
+    from app.domain.models import InventoryBalance, JournalEntry
+
+    company_id, suffix, ids = _seed("VG2")
+    headers = _auth(company_id)
+    _, receipt_id, _ = _receive(company_id, suffix, ids, headers, ids["item"], 5)
+
+    # Stock partially consumed -> the receipt cannot be restored.
+    with SessionLocal() as db:
+        balance = db.query(InventoryBalance).filter_by(
+            company_id=company_id, item_id=ids["item"], warehouse_id=ids["wh1"]).one()
+        balance.on_hand_quantity = Decimal("2"); db.commit()
+    blocked = client.post(f"/api/v1/goods-receipts/{receipt_id}/void", json={}, headers=headers)
+    assert blocked.status_code == 409, blocked.text
+
+    with SessionLocal() as db:
+        balance = db.query(InventoryBalance).filter_by(
+            company_id=company_id, item_id=ids["item"], warehouse_id=ids["wh1"]).one()
+        balance.on_hand_quantity = Decimal("5"); db.commit()
+
+    # A posted GL journal for the receipt blocks voiding until it is reversed.
+    with SessionLocal() as db:
+        journal = JournalEntry(company_id=company_id, reference=f"GRN-{receipt_id}", status="posted",
+                               source_type="goods_receipt", source_id=str(receipt_id))
+        db.add(journal); db.commit(); journal_id = journal.id
+    blocked = client.post(f"/api/v1/goods-receipts/{receipt_id}/void", json={}, headers=headers)
+    assert blocked.status_code == 409, blocked.text
+
+    with SessionLocal() as db:
+        db.get(JournalEntry, journal_id).status = "reversed"; db.commit()
+    allowed = client.post(f"/api/v1/goods-receipts/{receipt_id}/void", json={}, headers=headers)
+    assert allowed.status_code == 200, allowed.text
+
+
+def test_void_sales_delivery_restores_stock_and_order_status():
+    from app.domain.models import SalesDelivery, SalesOrderLine
+
+    company_id, suffix, ids = _seed("VD")
+    other_id, _, _ = _seed("VDO")
+    headers, other_headers = _auth(company_id), _auth(other_id)
+    _receive(company_id, suffix, ids, headers, ids["item"], 10)
+
+    so = client.post("/api/v1/sales-orders", json={
+        "company_id": company_id, "customer_id": ids["customer"], "number": f"SO-{suffix}",
+        "order_date": TODAY, "promised_date": TODAY,
+        "lines": [{"item_id": ids["item"], "description": "Widget", "quantity": 4, "unit_price": 500, "tax_rate": 0}],
+    }, headers=headers)
+    assert so.status_code == 200, so.text
+    so_id = so.json()["id"]
+    assert client.post(f"/api/v1/sales-orders/{so_id}/confirm", json={}, headers=headers).status_code == 200
+    with SessionLocal() as db:
+        so_line_id = db.query(SalesOrderLine).filter_by(order_id=so_id).one().id
+
+    delivered = client.post(f"/api/v1/sales-orders/{so_id}/deliver", json={
+        "number": f"DN-{suffix}", "delivery_date": TODAY, "warehouse_id": ids["wh1"],
+        "idempotency_key": f"deliver-{suffix}", "lines": [{"sales_order_line_id": so_line_id, "quantity": 4}],
+    }, headers=headers)
+    assert delivered.status_code == 200, delivered.text
+    delivery_id = delivered.json()["id"]
+    assert delivered.json()["order_status"] == "delivered"
+    assert _balance(company_id, ids["item"], ids["wh1"])[0] == 6
+
+    assert client.post(f"/api/v1/sales-deliveries/{delivery_id}/void", json={}, headers=other_headers).status_code == 403
+
+    voided = client.post(f"/api/v1/sales-deliveries/{delivery_id}/void", json={}, headers=headers)
+    assert voided.status_code == 200, voided.text
+    assert voided.json()["status"] == "voided"
+    assert voided.json()["order_status"] == "confirmed"
+    on_hand, _ = _balance(company_id, ids["item"], ids["wh1"])
+    assert on_hand == 10
+    with SessionLocal() as db:
+        assert db.get(SalesDelivery, delivery_id).status == "voided"
+    assert client.post(f"/api/v1/sales-deliveries/{delivery_id}/void", json={}, headers=headers).status_code == 409
+
+
+def test_work_order_issue_and_receipt():
+    company_id, suffix, ids = _seed("WOM")
+    other_id, _, _ = _seed("WOMO")
+    headers, other_headers = _auth(company_id), _auth(other_id)
+    _receive(company_id, suffix, ids, headers, ids["component"], 12, unit_price="10")
+
+    wo = client.post("/api/v1/work-orders", json={
+        "company_id": company_id, "number": f"WO-{suffix}", "bom_id": ids["bom"],
+        "planned_date": TODAY, "quantity": 2,
+    }, headers=headers)
+    assert wo.status_code == 200, wo.text
+    wo_id = wo.json()["id"]
+
+    issue_payload = {"warehouse_id": ids["wh1"], "lines": [{"item_id": ids["component"], "quantity": 6}]}
+    assert client.post(f"/api/v1/work-orders/{wo_id}/issue", json=issue_payload, headers=other_headers).status_code == 403
+
+    # Only BOM components may be issued, and never beyond available stock.
+    wrong = client.post(f"/api/v1/work-orders/{wo_id}/issue", json={
+        "warehouse_id": ids["wh1"], "lines": [{"item_id": ids["item"], "quantity": 1}]}, headers=headers)
+    assert wrong.status_code == 404, wrong.text
+    too_much = client.post(f"/api/v1/work-orders/{wo_id}/issue", json={
+        "warehouse_id": ids["wh1"], "lines": [{"item_id": ids["component"], "quantity": 100}]}, headers=headers)
+    assert too_much.status_code == 409, too_much.text
+
+    issued = client.post(f"/api/v1/work-orders/{wo_id}/issue", json=issue_payload, headers=headers)
+    assert issued.status_code == 200, issued.text
+    assert issued.json()["wip_cost"] == "60.00"
+    assert _balance(company_id, ids["component"], ids["wh1"])[0] == 6
+
+    received = client.post(f"/api/v1/work-orders/{wo_id}/receipt", json={"warehouse_id": ids["wh1"]}, headers=headers)
+    assert received.status_code == 200, received.text
+    assert received.json()["status"] == "completed"
+    assert received.json()["unit_cost"] == "30.00"
+    finished_on_hand, finished_value = _balance(company_id, ids["item"], ids["wh1"])
+    assert finished_on_hand == 2 and finished_value == Decimal("60.00")
+    with SessionLocal() as db:
+        wo_row = db.get(WorkOrder, wo_id)
+        assert wo_row.status == "completed" and Decimal(wo_row.wip_cost) == 0
+
+    # A completed work order accepts no further issues.
+    assert client.post(f"/api/v1/work-orders/{wo_id}/issue", json=issue_payload, headers=headers).status_code == 409

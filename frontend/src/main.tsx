@@ -340,6 +340,9 @@ const M: ModuleCfg[] = [
     ], lines: SALES_LINES('Order items') }, actions: [
       { label: 'Confirm order', path: id => `/sales-orders/${id}/confirm`, body: '{}' },
       { label: 'Cancel order', path: id => `/sales-orders/${id}/cancel`, body: '{}', permission: 'sales:write' },
+      { label: 'Void delivery', path: (id, values) => `/sales-deliveries/${values?.delivery_id || id}/void`, body: '{}', permission: 'sales:write', spec: { title: 'Void sales delivery', fields: [
+        { key: 'delivery_id', label: 'Sales delivery ID', type: 'number', required: true, min: 1 },
+      ] } },
       { label: 'Convert quote → order', path: id => `/sales-quotes/${id}/convert`, body: '{}', spec: { title: 'Convert quote to order', fields: [
         { key: 'order_date', label: 'Order date', type: 'date', required: true, def: today() },
         { key: 'promised_date', label: 'Promised date (optional)', type: 'date' },
@@ -401,6 +404,9 @@ const M: ModuleCfg[] = [
     ], lines: PURCHASE_LINES('Ordered items') }, actions: [
       { label: 'Confirm order', path: id => `/purchase-orders/${id}/confirm`, body: '{}' },
       { label: 'Cancel order', path: id => `/purchase-orders/${id}/cancel`, body: '{}', permission: 'procurement:write' },
+      { label: 'Void goods receipt', path: (id, values) => `/goods-receipts/${values?.receipt_id || id}/void`, body: '{}', permission: 'procurement:write', spec: { title: 'Void goods receipt', fields: [
+        { key: 'receipt_id', label: 'Goods receipt ID', type: 'number', required: true, min: 1 },
+      ] } },
       { label: 'Receive goods', path: id => `/purchase-orders/${id}/receipts`, body: '{}', spec: { title: 'Receive goods', fields: [
         { key: 'number', label: 'Receipt number', required: true, def: 'GRN-0001' },
         { key: 'receipt_date', label: 'Receipt date', type: 'date', required: true, def: today() },
@@ -527,7 +533,20 @@ const M: ModuleCfg[] = [
       { key: 'status', label: 'Status', type: 'select', def: 'draft', options: [['draft', 'Draft'], ['planned', 'Planned'], ['released', 'Released'], ['completed', 'Completed']] },
       { key: 'planned_date', label: 'Planned date', type: 'date', required: true, def: '2026-12-01' },
       { key: 'quantity', label: 'Quantity', type: 'number', def: '10', step: 'any' },
-    ] }, actions: [{ label: 'Cancel work order', path: id => `/work-orders/${id}/cancel`, body: '{}', permission: 'data:write' }], empty: 'No work orders yet.' },
+    ] }, actions: [
+      { label: 'Issue components', path: id => `/work-orders/${id}/issue`, body: '{}', permission: 'data:write', spec: { title: 'Issue BOM components to WIP', fields: [
+        { key: 'warehouse_id', label: 'Warehouse', type: 'select', required: true, asNumber: true, optionsFrom: { ...WAREHOUSE_SRC } },
+        { key: 'notes', label: 'Notes', def: '' },
+      ], lines: { key: 'lines', label: 'Components', addLabel: 'Add component', minRows: 1, columns: [
+        { key: 'item_id', label: 'Component item', type: 'select', required: true, optionsFrom: { ...ITEM_SRC }, asNumber: true },
+        { key: 'quantity', label: 'Quantity', type: 'number', def: '1', placeholder: '1' },
+      ] } } },
+      { label: 'Receive finished goods', path: id => `/work-orders/${id}/receipt`, body: '{}', permission: 'data:write', spec: { title: 'Receive finished goods', fields: [
+        { key: 'warehouse_id', label: 'Warehouse', type: 'select', required: true, asNumber: true, optionsFrom: { ...WAREHOUSE_SRC } },
+        { key: 'notes', label: 'Notes', def: '' },
+      ] } },
+      { label: 'Cancel work order', path: id => `/work-orders/${id}/cancel`, body: '{}', permission: 'data:write' },
+    ], empty: 'No work orders yet.' },
   ]},
   { id: 'projects', label: 'Projects', icon: '◒', pages: [
     { id: 'projects', title: 'Projects', getPath: '/projects', post: { label: 'Create project', path: '/projects', body: '{}' }, spec: { title: 'New project', fields: [

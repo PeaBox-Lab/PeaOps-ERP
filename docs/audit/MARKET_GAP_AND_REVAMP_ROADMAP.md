@@ -321,6 +321,15 @@ purchase requests, RFQs, purchase orders, stock transfers and work orders
 with 409), frontend Cancel actions. GRN/delivery voiding with inventory +
 GL reversal is the next 2C slice, followed by manufacturing
 issue/receipt costing. Suite at 206 tests.
+
+**Done later 2026-12-10 (Phase 2C reversal + manufacturing):** goods-receipt
+voiding (PO quantity restore, inventory value reversal, blocked on
+consumed stock or posted GL journal) and sales-delivery voiding (stock
+return at original cost, order reopen, blocked when invoiced); work-order
+component issue into WIP (`work_orders.wip_cost`, `20261205_0027`) and
+finished-goods receipt at average WIP cost with variance tracking and
+completion. Manufacturing GL profiles (WIP/COGS journals) remain
+follow-up work. Suite at 210 tests.
 1. Sweep legacy `routes.py`: per-endpoint `require_permission` +
    `require_company_access`/`entity_for_company` on every route; validate
    every foreign ID against the company (BOM, maintenance, treasury,

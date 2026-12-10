@@ -1137,6 +1137,7 @@ class WorkOrder(Base):
     scheduled_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     completed_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     quantity: Mapped[Decimal] = mapped_column(Numeric(18, 4), default=Decimal("1"))
+    wip_cost: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 

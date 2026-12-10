@@ -50,7 +50,7 @@ from .schemas import (
     SalesDeliveryCreate, IntegratedSalesInvoiceCreate, SupplierInvoiceIntegratedCreate,
     SavedReportCreate, ReportRunCreate, UserCreate, LoginRequest, RoleCreate,
     UserRoleAssignment, RefreshRequest, LogoutRequest, ApprovalCreate, ApprovalDecision, ChangePasswordRequest, SendInvoiceEmailRequest, SmtpSettingCreate, ItemCreate, ItemUpdate, WarehouseCreate, WarehouseUpdate,
-    BillOfMaterialCreate, BillOfMaterialLineCreate, WorkOrderCreate,
+    BillOfMaterialCreate, BillOfMaterialLineCreate, WorkOrderCreate, WorkOrderIssue, WorkOrderReceipt,
     ProjectCreate, ProjectTaskCreate, ProjectMilestoneCreate,
     MaintenanceAssetCreate, MaintenanceWorkOrderCreate,
     LedgerConsolidationCreate, TreasuryAccountCreate, LandedCostCreate, TenantCreate, SsoSettingCreate
@@ -2199,6 +2199,194 @@ def cancel_work_order(work_order_id: int, db: Session = Depends(get_db), princip
     obj = entity_for_company(db, WorkOrder, work_order_id, principal, "Work order")
     _cancel_document(db, obj, {"draft", "planned", "released"}, "work_order", principal)
     return obj
+
+
+@router.post("/goods-receipts/{receipt_id}/void")
+def void_goods_receipt(receipt_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("procurement:write"))):
+    """Void a posted goods receipt: restore PO received quantities and pull the stock back out.
+
+    Blocked (409) when the received stock has already been consumed or the
+    receipt has a posted GL journal (reverse the journal first).
+    """
+    from app.domain.inventory_rules import apply_movement
+    receipt = db.scalar(select(GoodsReceipt).options(selectinload(GoodsReceipt.lines)).where(GoodsReceipt.id == receipt_id))
+    if not receipt: raise HTTPException(404, "Goods receipt not found")
+    require_company_access(principal, receipt.company_id)
+    if receipt.status != "posted": raise HTTPException(409, "Only a posted goods receipt can be voided")
+    journal = db.scalar(select(JournalEntry).where(JournalEntry.company_id == receipt.company_id,
+                                                  JournalEntry.source_type == "goods_receipt",
+                                                  JournalEntry.source_id == str(receipt.id),
+                                                  JournalEntry.status == "posted"))
+    if journal: raise HTTPException(409, f"Goods receipt has a posted GL journal ({journal.id}); reverse it first")
+    order = db.scalar(select(PurchaseOrder).options(selectinload(PurchaseOrder.lines)).where(PurchaseOrder.id == receipt.purchase_order_id))
+    movements = db.scalars(select(InventoryMovement).where(
+        InventoryMovement.company_id == receipt.company_id,
+        InventoryMovement.reference_type == "goods_receipt",
+        InventoryMovement.reference_id == str(receipt.id))).all()
+    totals: dict[tuple[int, int], list[Decimal]] = {}
+    for movement in movements:
+        key = (movement.item_id, movement.warehouse_id)
+        qty, val = totals.get(key, [Decimal("0"), Decimal("0")])
+        totals[key] = [qty + Decimal(movement.quantity), val + Decimal(movement.movement_value)]
+    prepared = []
+    try:
+        for (item_id, warehouse_id), (qty, val) in totals.items():
+            balance = get_inventory_balance(db, receipt.company_id, item_id, warehouse_id)
+            policy = get_inventory_policy(db, receipt.company_id, item_id, warehouse_id)
+            new_on_hand = apply_movement(balance.on_hand_quantity, "issue", qty, policy.allow_negative if policy else False)
+            prepared.append((item_id, warehouse_id, balance, new_on_hand, qty, val))
+    except ValueError as exc: raise HTTPException(409, f"Received stock was already consumed: {exc}")
+    for item_id, warehouse_id, balance, new_on_hand, qty, val in prepared:
+        unit_cost = balance.average_cost
+        balance.on_hand_quantity = new_on_hand
+        balance.inventory_value = max(Decimal(balance.inventory_value) - val, Decimal("0"))
+        balance.average_cost = ((Decimal(balance.inventory_value) / Decimal(balance.on_hand_quantity)).quantize(Decimal("0.01"))
+                                if balance.on_hand_quantity else Decimal("0"))
+        db.add(InventoryMovement(company_id=receipt.company_id, item_id=item_id, warehouse_id=warehouse_id,
+                                 movement_type="receipt_void", movement_date=date.today(), quantity=qty,
+                                 signed_quantity=-qty, unit_cost=unit_cost, movement_value=val,
+                                 reference_type="goods_receipt_void", reference_id=str(receipt.id),
+                                 notes=f"Void goods receipt {receipt.number}"))
+    received_by_line = {line.purchase_order_line_id: Decimal(line.quantity) for line in receipt.lines}
+    for line in order.lines:
+        if line.id in received_by_line:
+            line.received_quantity = max(Decimal(line.received_quantity) - received_by_line[line.id], Decimal("0"))
+    if all(Decimal(x.received_quantity) == Decimal(x.quantity) for x in order.lines):
+        order.status = "received"
+    elif any(Decimal(x.received_quantity) > 0 for x in order.lines):
+        order.status = "partially_received"
+    else:
+        order.status = "confirmed"
+    receipt.status = "voided"
+    audit(db, "void", "goods_receipt", receipt.id, receipt.number, actor=str(principal["sub"]), company_id=receipt.company_id)
+    db.commit(); db.refresh(receipt)
+    return {"id": receipt.id, "number": receipt.number, "status": receipt.status, "order_status": order.status}
+
+
+@router.post("/sales-deliveries/{delivery_id}/void")
+def void_sales_delivery(delivery_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("sales:write"))):
+    """Void a posted sales delivery: return the issued stock and reopen the order.
+
+    Blocked (409) when the order has already been invoiced.
+    """
+    delivery = db.scalar(select(SalesDelivery).options(selectinload(SalesDelivery.lines)).where(SalesDelivery.id == delivery_id))
+    if not delivery: raise HTTPException(404, "Sales delivery not found")
+    require_company_access(principal, delivery.company_id)
+    if delivery.status != "posted": raise HTTPException(409, "Only a posted sales delivery can be voided")
+    order = db.scalar(select(SalesOrder).options(selectinload(SalesOrder.lines)).where(SalesOrder.id == delivery.sales_order_id))
+    if order and order.status == "invoiced":
+        raise HTTPException(409, "Sales order is invoiced; void or reverse the invoice before voiding its delivery")
+    movements = db.scalars(select(InventoryMovement).where(
+        InventoryMovement.company_id == delivery.company_id,
+        InventoryMovement.reference_type == "sales_delivery",
+        InventoryMovement.reference_id == str(delivery.id))).all()
+    for movement in movements:
+        balance = get_inventory_balance(db, delivery.company_id, movement.item_id, movement.warehouse_id)
+        qty = Decimal(movement.quantity); val = Decimal(movement.movement_value)
+        balance.on_hand_quantity = Decimal(balance.on_hand_quantity) + qty
+        balance.inventory_value = Decimal(balance.inventory_value) + val
+        balance.average_cost = ((Decimal(balance.inventory_value) / Decimal(balance.on_hand_quantity)).quantize(Decimal("0.01"))
+                                if balance.on_hand_quantity else Decimal("0"))
+        db.add(InventoryMovement(company_id=delivery.company_id, item_id=movement.item_id,
+                                 warehouse_id=movement.warehouse_id, movement_type="receipt",
+                                 movement_date=date.today(), quantity=qty, signed_quantity=qty,
+                                 unit_cost=movement.unit_cost, movement_value=val,
+                                 reference_type="sales_delivery_void", reference_id=str(delivery.id),
+                                 notes=f"Void sales delivery {delivery.number}"))
+    delivery.status = "voided"
+    db.flush()
+    if order:
+        any_delivered = False
+        all_delivered = True
+        for line in order.lines:
+            total = db.scalar(select(func.coalesce(func.sum(SalesDeliveryLine.quantity), 0))
+                              .join(SalesDelivery, SalesDelivery.id == SalesDeliveryLine.delivery_id)
+                              .where(SalesDelivery.sales_order_id == order.id, SalesDelivery.status == "posted",
+                                     SalesDeliveryLine.sales_order_line_id == line.id)) or Decimal("0")
+            if Decimal(total) > 0: any_delivered = True
+            if Decimal(total) < Decimal(line.quantity): all_delivered = False
+        order.status = "delivered" if all_delivered else ("partially_delivered" if any_delivered else "confirmed")
+    audit(db, "void", "sales_delivery", delivery.id, delivery.number, actor=str(principal["sub"]), company_id=delivery.company_id)
+    db.commit(); db.refresh(delivery)
+    return {"id": delivery.id, "number": delivery.number, "status": delivery.status,
+            "order_status": order.status if order else None}
+
+
+@router.post("/work-orders/{work_order_id}/issue")
+def issue_work_order_components(work_order_id: int, data: WorkOrderIssue, db: Session = Depends(get_db),
+                                principal=Depends(require_permission("data:write"))):
+    """Consume BOM components from stock into WIP, accumulating ``wip_cost``."""
+    from app.domain.inventory_rules import apply_movement, issue_value
+    wo = entity_for_company(db, WorkOrder, work_order_id, principal, "Work order")
+    if wo.status in {"completed", "cancelled"}: raise HTTPException(409, "Work order is closed")
+    bom = db.scalar(select(BillOfMaterial).options(selectinload(BillOfMaterial.lines)).where(BillOfMaterial.id == wo.bom_id))
+    if not bom: raise HTTPException(404, "BOM not found")
+    components = {line.component_id for line in bom.lines}
+    for line in data.lines:
+        if line.item_id not in components:
+            raise HTTPException(404, "Item is not a component of this work order's BOM")
+    requested: dict[int, Decimal] = {}
+    for line in data.lines:
+        requested[line.item_id] = requested.get(line.item_id, Decimal("0")) + Decimal(line.quantity)
+    prepared = []
+    try:
+        for item_id, quantity in requested.items():
+            ensure_inventory_entities(db, wo.company_id, item_id, data.warehouse_id)
+            balance = get_inventory_balance(db, wo.company_id, item_id, data.warehouse_id)
+            policy = get_inventory_policy(db, wo.company_id, item_id, data.warehouse_id)
+            new_on_hand = apply_movement(balance.on_hand_quantity, "issue", quantity, policy.allow_negative if policy else False)
+            value = issue_value(quantity, balance.average_cost)
+            prepared.append((item_id, quantity, balance, new_on_hand, value))
+    except ValueError as exc: raise HTTPException(409, str(exc))
+    total = Decimal("0")
+    issued = []
+    for item_id, quantity, balance, new_on_hand, value in prepared:
+        balance.on_hand_quantity = new_on_hand
+        balance.inventory_value = max(Decimal(balance.inventory_value) - value, Decimal("0"))
+        total += value
+        issued.append({"item_id": item_id, "quantity": str(quantity), "value": str(value)})
+        db.add(InventoryMovement(company_id=wo.company_id, item_id=item_id, warehouse_id=data.warehouse_id,
+                                 movement_type="issue", movement_date=date.today(), quantity=quantity,
+                                 signed_quantity=-quantity, unit_cost=balance.average_cost, movement_value=value,
+                                 reference_type="work_order", reference_id=str(wo.id),
+                                 notes=data.notes or f"Components for work order {wo.number}"))
+    wo.wip_cost = Decimal(wo.wip_cost or 0) + total
+    if wo.status == "draft": wo.status = "released"
+    audit(db, "issue", "work_order", wo.id, f"cost={total}", actor=str(principal["sub"]), company_id=wo.company_id)
+    db.commit(); db.refresh(wo)
+    return {"work_order_id": wo.id, "status": wo.status, "wip_cost": str(wo.wip_cost), "issued": issued}
+
+
+@router.post("/work-orders/{work_order_id}/receipt")
+def receive_work_order(work_order_id: int, data: WorkOrderReceipt, db: Session = Depends(get_db),
+                       principal=Depends(require_permission("data:write"))):
+    """Produce the finished good from WIP at average WIP cost, completing the order."""
+    wo = entity_for_company(db, WorkOrder, work_order_id, principal, "Work order")
+    if wo.status in {"completed", "cancelled"}: raise HTTPException(409, "Work order is closed")
+    bom = db.get(BillOfMaterial, wo.bom_id)
+    if not bom: raise HTTPException(404, "BOM not found")
+    wip = Decimal(wo.wip_cost or 0)
+    if wip <= 0: raise HTTPException(409, "Issue components before receiving finished goods")
+    ensure_inventory_entities(db, wo.company_id, bom.item_id, data.warehouse_id)
+    quantity = Decimal(wo.quantity)
+    if quantity <= 0: raise HTTPException(409, "Work order quantity must be greater than zero")
+    unit_cost = (wip / quantity).quantize(Decimal("0.01"))
+    record_inventory_movement(db, company_id=wo.company_id, item_id=bom.item_id, warehouse_id=data.warehouse_id,
+                              movement_type="receipt", movement_date=date.today(), quantity=quantity,
+                              unit_cost=unit_cost, reference_type="work_order", reference_id=str(wo.id),
+                              notes=data.notes or f"Finished goods for work order {wo.number}",
+                              actor=str(principal["sub"]))
+    produced_value = (unit_cost * quantity).quantize(Decimal("0.01"))
+    cost_variance = (wip - produced_value).quantize(Decimal("0.01"))
+    wo.wip_cost = Decimal("0")
+    wo.status = "completed"
+    wo.completed_date = date.today()
+    audit(db, "receipt", "work_order", wo.id, f"unit_cost={unit_cost}; variance={cost_variance}",
+          actor=str(principal["sub"]), company_id=wo.company_id)
+    db.commit(); db.refresh(wo)
+    return {"work_order_id": wo.id, "status": wo.status, "finished_item_id": bom.item_id,
+            "quantity": str(quantity), "unit_cost": str(unit_cost), "cost_variance": str(cost_variance),
+            "wip_cost": str(wo.wip_cost)}
 
 
 # --- Projects ---
