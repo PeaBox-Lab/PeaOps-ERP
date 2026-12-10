@@ -24,7 +24,7 @@ POLICIES=[
  RoutePolicy('POST','/api/v1/projects/','data:write'),RoutePolicy('PATCH','/api/v1/projects/','data:write'),
  RoutePolicy('DELETE','/api/v1/projects/','data:write'),
 ]
-PUBLIC_PREFIXES=('/','/docs','/openapi.json','/api/v1/health/','/api/v1/auth/login','/api/v1/auth/refresh','/api/v1/auth/sso/')
+PUBLIC_PREFIXES=('/','/docs','/openapi.json','/metrics','/api/v1/health/','/api/v1/auth/login','/api/v1/auth/refresh','/api/v1/auth/sso/')
 
 def permission_for(method:str,path:str):
     if method=='OPTIONS' or path=='/' or any(path.startswith(x) for x in PUBLIC_PREFIXES[1:]):return None

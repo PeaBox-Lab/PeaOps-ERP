@@ -28,6 +28,7 @@
 ./backend/alembic/versions/20261201_0009_finance_core.py
 ./backend/alembic/versions/20261202_0010_peawork_integration.py
 ./backend/alembic/versions/20261203_0011_peawork_expense_claims.py
+./backend/alembic/versions/20261204_0022_crm_depth.py
 ./backend/app/__init__.py
 ./backend/app/api/__init__.py
 ./backend/app/api/finance_routes.py
@@ -42,6 +43,7 @@
 ./backend/app/core/middleware.py
 ./backend/app/core/rate_limit.py
 ./backend/app/core/runtime.py
+./backend/app/core/timeutil.py
 ./backend/app/domain/__init__.py
 ./backend/app/domain/integration_rules.py
 ./backend/app/domain/inventory_rules.py
@@ -71,6 +73,7 @@
 ./backend/scripts_bootstrap_admin.py
 ./backend/tests/conftest.py
 ./backend/tests/test_accounting_rules.py
+./backend/tests/test_crm_depth.py
 ./backend/tests/test_e2e_flow.py
 ./backend/tests/test_e2e_pilot.py
 ./backend/tests/test_finance_core.py
@@ -129,6 +132,7 @@
 ./deployment/server/nginx/peaops.conf
 ./deployment/server/nginx/peaops.local.conf
 ./deployment/server/scripts/backup.sh
+./deployment/server/scripts/bootstrap_first_admin.py
 ./deployment/server/scripts/enrich_existing_demo.py
 ./deployment/server/scripts/fix_demo_seed.py
 ./deployment/server/scripts/fix_demo_seed2.py
@@ -142,6 +146,7 @@
 ./deployment/server/scripts/upgrade.sh
 ./docs/ADVANCED_ROADMAP.md
 ./docs/ARCHITECTURE.md
+./docs/audit/AUDIT_2026-12-10.md
 ./docs/audit/CODE_AUDIT.md
 ./docs/audit/MARKET_GAP_AND_REVAMP_ROADMAP.md
 ./docs/audit/PHASE_A_COMPLETED.md

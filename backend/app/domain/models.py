@@ -7,6 +7,7 @@ import sqlalchemy as sa
 from sqlalchemy import String, Date, DateTime, ForeignKey, Numeric, Boolean, Text, Index, UniqueConstraint, Integer
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.db import Base
+from app.core.timeutil import utcnow
 from app.domain.rules import validate_journal, calculate_invoice, allocate_balance, ageing_bucket as resolve_ageing_bucket, issue_number
 MONEY_ZERO = Decimal("0.00")
 class EntryStatus(str, Enum):
@@ -29,14 +30,14 @@ class Company(Base):
     state_code: Mapped[str | None] = mapped_column(String(2), nullable=True)
     address: Mapped[str] = mapped_column(Text, default="")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 class Group(Base):
     __tablename__ = "groups"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(160), unique=True, index=True)
     description: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     companies: Mapped[list["GroupCompany"]] = relationship("GroupCompany", back_populates="group", cascade="all, delete-orphan")
     members: Mapped[list["GroupMember"]] = relationship("GroupMember", back_populates="group", cascade="all, delete-orphan")
 
@@ -81,7 +82,7 @@ class JournalEntry(Base):
     description: Mapped[str] = mapped_column(String(240), default="")
     status: Mapped[str] = mapped_column(String(20), default=EntryStatus.DRAFT.value)
     posting_date: Mapped[date] = mapped_column(Date, default=date.today, index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     posted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     source_type: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
     source_id: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
@@ -94,7 +95,7 @@ class JournalEntry(Base):
             raise ValueError("Only draft journals may be posted")
         self.assert_balanced()
         self.status = EntryStatus.POSTED.value
-        self.posted_at = datetime.utcnow()
+        self.posted_at = utcnow()
 class JournalLine(Base):
     __tablename__ = "journal_lines"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -183,7 +184,7 @@ class Invoice(Base):
     status: Mapped[str] = mapped_column(String(20), default=InvoiceStatus.DRAFT.value)
     description: Mapped[str] = mapped_column(String(240), default="")
     exchange_rate: Mapped[Decimal] = mapped_column(Numeric(18, 6), default=Decimal("1"))
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     lines: Mapped[list[InvoiceLine]] = relationship(back_populates="invoice", cascade="all, delete-orphan")
     allocations: Mapped[list[PaymentAllocation]] = relationship(back_populates="invoice")
     @property
@@ -260,7 +261,7 @@ class PaymentAllocation(Base):
 class AuditEvent(Base):
     __tablename__ = "audit_events"
     id: Mapped[int] = mapped_column(primary_key=True)
-    event_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    event_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     actor: Mapped[str] = mapped_column(String(120), default="system")
     action: Mapped[str] = mapped_column(String(80))
     entity_type: Mapped[str] = mapped_column(String(80))
@@ -302,7 +303,7 @@ class SalesQuote(Base):
     tax_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
     total_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
     notes: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     lines: Mapped[list[SalesQuoteLine]] = relationship(back_populates="quote", cascade="all, delete-orphan")
     def recalculate(self):
         from app.domain.sales_rules import total_document
@@ -339,7 +340,7 @@ class SalesOrder(Base):
     discount_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
     tax_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
     total_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     lines: Mapped[list[SalesOrderLine]] = relationship(back_populates="order", cascade="all, delete-orphan")
     def recalculate(self):
         from app.domain.sales_rules import total_document
@@ -371,7 +372,7 @@ class PurchaseRequest(Base):
     department: Mapped[str] = mapped_column(String(80), default="")
     status: Mapped[str] = mapped_column(String(20), default="draft")
     justification: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     lines: Mapped[list[PurchaseRequestLine]] = relationship(back_populates="request", cascade="all, delete-orphan")
 
     def submit(self):
@@ -403,7 +404,7 @@ class RequestForQuote(Base):
     currency: Mapped[str] = mapped_column(String(3), default="INR")
     status: Mapped[str] = mapped_column(String(20), default="draft")
     notes: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     lines: Mapped[list[RequestForQuoteLine]] = relationship(back_populates="rfq", cascade="all, delete-orphan")
     supplier_quotes: Mapped[list[SupplierQuote]] = relationship(back_populates="rfq")
 
@@ -479,7 +480,7 @@ class PurchaseOrder(Base):
     discount_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
     tax_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
     total_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     lines: Mapped[list[PurchaseOrderLine]] = relationship(back_populates="order", cascade="all, delete-orphan")
     receipts: Mapped[list[GoodsReceipt]] = relationship(back_populates="order")
 
@@ -557,7 +558,7 @@ class InventoryBalance(Base):
     reserved_quantity: Mapped[Decimal] = mapped_column(Numeric(18, 4), default=Decimal("0"))
     average_cost: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
     inventory_value: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
     @property
     def available_quantity(self):
@@ -581,7 +582,7 @@ class InventoryMovement(Base):
     lot_number: Mapped[str | None] = mapped_column(String(80), nullable=True)
     serial_number: Mapped[str | None] = mapped_column(String(120), nullable=True)
     notes: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class StockTransfer(Base):
@@ -622,7 +623,7 @@ class IntegrationEvent(Base):
     result_type: Mapped[str] = mapped_column(String(50), default="")
     result_id: Mapped[str] = mapped_column(String(80), default="")
     details: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
@@ -650,7 +651,7 @@ class PeaworkConnection(Base):
     expense_category_mappings_json: Mapped[str] = mapped_column(Text, default="{}")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class DocumentLink(Base):
@@ -663,7 +664,7 @@ class DocumentLink(Base):
     target_type: Mapped[str] = mapped_column(String(50), index=True)
     target_id: Mapped[str] = mapped_column(String(80), index=True)
     relationship: Mapped[str] = mapped_column(String(50))
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class PostingProfile(Base):
@@ -737,7 +738,7 @@ class LandedCost(Base):
     insurance: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
     duty: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
     other_charges: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
-    allocated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    allocated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class SavedReport(Base):
@@ -751,7 +752,7 @@ class SavedReport(Base):
     owner: Mapped[str] = mapped_column(String(120), default="system")
     shared: Mapped[bool] = mapped_column(Boolean, default=False)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     schedule_cron: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
 
@@ -765,7 +766,7 @@ class ReportRun(Base):
     status: Mapped[str] = mapped_column(String(20), default="completed")
     row_count: Mapped[int] = mapped_column(default=0)
     generated_by: Mapped[str] = mapped_column(String(120), default="system")
-    generated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    generated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class DataQualityFinding(Base):
@@ -778,7 +779,7 @@ class DataQualityFinding(Base):
     entity_id: Mapped[str] = mapped_column(String(80))
     description: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20), default="open")
-    detected_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    detected_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class User(Base):
@@ -793,7 +794,7 @@ class User(Base):
     failed_login_count: Mapped[int] = mapped_column(default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     mfa_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -834,7 +835,7 @@ class SecurityEvent(Base):
     username: Mapped[str] = mapped_column(String(120), default="")
     outcome: Mapped[str] = mapped_column(String(20))
     details: Mapped[str] = mapped_column(Text, default="")
-    event_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    event_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
 class AuthSession(Base):
@@ -845,7 +846,7 @@ class AuthSession(Base):
     refresh_token_hash: Mapped[str] = mapped_column(String(128), unique=True, index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class ApprovalRecord(Base):
@@ -860,7 +861,7 @@ class ApprovalRecord(Base):
     status: Mapped[str] = mapped_column(String(20), default="pending")
     reason: Mapped[str] = mapped_column(Text, default="")
     version: Mapped[int] = mapped_column(default=1)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
@@ -874,7 +875,7 @@ class Attachment(Base):
     file_path: Mapped[str] = mapped_column(String(500))
     content_type: Mapped[str] = mapped_column(String(120), default="application/octet-stream")
     uploaded_by: Mapped[str] = mapped_column(String(120), default="system")
-    uploaded_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
 class BankReconciliation(Base):
@@ -888,7 +889,7 @@ class BankReconciliation(Base):
     closing_balance: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
     status: Mapped[str] = mapped_column(String(20), default="draft")
     notes: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Currency(Base):
@@ -913,7 +914,7 @@ class ExchangeRate(Base):
     rate: Mapped[Decimal] = mapped_column(Numeric(18, 6))
     effective_date: Mapped[date] = mapped_column(Date, index=True)
     source: Mapped[str] = mapped_column(String(80), default="manual")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Budget(Base):
@@ -929,7 +930,7 @@ class Budget(Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
     alert_threshold: Mapped[int] = mapped_column(default=80)
     status: Mapped[str] = mapped_column(String(20), default="active")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class BankStatementLine(Base):
@@ -948,7 +949,7 @@ class BankStatementLine(Base):
     matched_journal_id: Mapped[int | None] = mapped_column(ForeignKey("journal_entries.id"), nullable=True)
     matched_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     confidence: Mapped[int] = mapped_column(default=0)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class CreditDebitNote(Base):
@@ -966,7 +967,7 @@ class CreditDebitNote(Base):
     journal_entry_id: Mapped[int | None] = mapped_column(ForeignKey("journal_entries.id"), nullable=True)
     reversal_journal_id: Mapped[int | None] = mapped_column(ForeignKey("journal_entries.id"), nullable=True)
     reversed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class FixedAsset(Base):
@@ -991,7 +992,7 @@ class FixedAsset(Base):
     disposal_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     disposal_proceeds: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
     disposal_journal_id: Mapped[int | None] = mapped_column(ForeignKey("journal_entries.id"), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Lead(Base):
@@ -1004,7 +1005,7 @@ class Lead(Base):
     source: Mapped[str] = mapped_column(String(60), default="")
     status: Mapped[str] = mapped_column(String(20), default="new")
     owner: Mapped[str] = mapped_column(String(120), default="system")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class PipelineStage(Base):
@@ -1029,7 +1030,7 @@ class Opportunity(Base):
     expected_close: Mapped[date | None] = mapped_column(Date, nullable=True)
     pipeline_stage_id: Mapped[int | None] = mapped_column(
         ForeignKey("pipeline_stages.id", ondelete="SET NULL"), nullable=True, index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Tenant(Base):
@@ -1043,7 +1044,7 @@ class Tenant(Base):
     max_users: Mapped[int] = mapped_column(default=50)
     billing_customer_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
     region: Mapped[str] = mapped_column(String(40), default="in-central-1")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Task(Base):
@@ -1059,7 +1060,7 @@ class Task(Base):
     status: Mapped[str] = mapped_column(String(20), default="open")
     assigned_to: Mapped[str] = mapped_column(String(120), default="system")
     completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class SmtpSetting(Base):
@@ -1072,7 +1073,7 @@ class SmtpSetting(Base):
     from_address: Mapped[str] = mapped_column(String(300), default="")
     use_tls: Mapped[bool] = mapped_column(Boolean, default=True)
     active: Mapped[bool] = mapped_column(Boolean, default=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
 class SsoSetting(Base):
@@ -1085,7 +1086,7 @@ class SsoSetting(Base):
     scopes: Mapped[str] = mapped_column(String(200), default="openid profile email")
     company_id: Mapped[int | None] = mapped_column(ForeignKey("companies.id"), nullable=True, index=True)
     active: Mapped[bool] = mapped_column(Boolean, default=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
 class Notification(Base):
@@ -1097,7 +1098,7 @@ class Notification(Base):
     title: Mapped[str] = mapped_column(String(160))
     body: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(20), default="unread")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
 class BillOfMaterial(Base):
@@ -1108,7 +1109,7 @@ class BillOfMaterial(Base):
     item_id: Mapped[int] = mapped_column(ForeignKey("items.id"), index=True)
     revision: Mapped[int] = mapped_column(default=1)
     description: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     lines: Mapped[list[BillOfMaterialLine]] = relationship(back_populates="bom", cascade="all, delete-orphan")
 
 
@@ -1133,7 +1134,7 @@ class WorkOrder(Base):
     scheduled_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     completed_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     quantity: Mapped[Decimal] = mapped_column(Numeric(18, 4), default=Decimal("1"))
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Project(Base):
@@ -1148,7 +1149,7 @@ class Project(Base):
     end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="planning")
     budget: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     tasks: Mapped[list[ProjectTask]] = relationship(back_populates="project", cascade="all, delete-orphan")
 
 
@@ -1179,7 +1180,7 @@ class MaintenanceAsset(Base):
     warranty_expiry: Mapped[date | None] = mapped_column(Date, nullable=True)
     location: Mapped[str] = mapped_column(String(120), default="")
     status: Mapped[str] = mapped_column(String(20), default="active")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class MaintenanceWorkOrder(Base):
@@ -1195,7 +1196,7 @@ class MaintenanceWorkOrder(Base):
     priority: Mapped[str] = mapped_column(String(20), default="medium")
     requested_date: Mapped[date] = mapped_column(Date, default=date.today)
     completed_date: Mapped[date | None] = mapped_column(Date, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class LedgerConsolidation(Base):
@@ -1208,7 +1209,7 @@ class LedgerConsolidation(Base):
     status: Mapped[str] = mapped_column(String(20), default="draft")
     consolidated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     notes: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class TreasuryAccount(Base):
@@ -1223,7 +1224,7 @@ class TreasuryAccount(Base):
     account_type: Mapped[str] = mapped_column(String(30), default="bank")
     bank_account_id: Mapped[int | None] = mapped_column(ForeignKey("bank_accounts.id"), nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 # ---- HR, payroll and project timesheets ----
@@ -1236,7 +1237,7 @@ class Department(Base):
     name: Mapped[str] = mapped_column(String(160))
     parent_department_id: Mapped[int | None] = mapped_column(ForeignKey("hr_departments.id"), nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Designation(Base):
@@ -1248,7 +1249,7 @@ class Designation(Base):
     name: Mapped[str] = mapped_column(String(160))
     level: Mapped[str] = mapped_column(String(30), default="individual_contributor")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Employee(Base):
@@ -1270,7 +1271,7 @@ class Employee(Base):
     pf_applicable: Mapped[bool] = mapped_column(Boolean, default=True)
     esi_applicable: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(20), default="active", index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Attendance(Base):
@@ -1285,7 +1286,7 @@ class Attendance(Base):
     check_in: Mapped[str | None] = mapped_column(String(10), nullable=True)
     check_out: Mapped[str | None] = mapped_column(String(10), nullable=True)
     notes: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class LeaveBalance(Base):
@@ -1299,7 +1300,7 @@ class LeaveBalance(Base):
     opening_balance: Mapped[Decimal] = mapped_column(Numeric(6, 2), default=MONEY_ZERO)
     used: Mapped[Decimal] = mapped_column(Numeric(6, 2), default=MONEY_ZERO)
     balance: Mapped[Decimal] = mapped_column(Numeric(6, 2), default=MONEY_ZERO)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
 class LeaveRequest(Base):
@@ -1312,7 +1313,7 @@ class LeaveRequest(Base):
     to_date: Mapped[date] = mapped_column(Date)
     reason: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
-    applied_on: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    applied_on: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     approved_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
@@ -1334,7 +1335,7 @@ class SalaryStructure(Base):
     professional_tax: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
     income_tax: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
 class PayrollRun(Base):
@@ -1347,7 +1348,7 @@ class PayrollRun(Base):
     period_label: Mapped[str] = mapped_column(String(20), index=True)
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
     generated_by: Mapped[str] = mapped_column(String(120), default="system")
-    generated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    generated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     employee_count: Mapped[int] = mapped_column(default=0)
     total_gross: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
     total_deductions: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
@@ -1378,7 +1379,7 @@ class Payslip(Base):
     net_pay: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
     components_json: Mapped[str] = mapped_column(Text, default="{}")
     status: Mapped[str] = mapped_column(String(20), default="generated")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class ExpenseClaim(Base):
@@ -1393,7 +1394,7 @@ class ExpenseClaim(Base):
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
     approved_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class ProjectTimeEntry(Base):
@@ -1412,4 +1413,4 @@ class ProjectTimeEntry(Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
     cost: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

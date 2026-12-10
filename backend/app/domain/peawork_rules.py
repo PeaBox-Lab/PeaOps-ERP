@@ -8,6 +8,7 @@ deductions or claim amounts.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import re
 from dataclasses import dataclass
@@ -62,6 +63,18 @@ def normalize_base_url(value: str) -> str:
         raise ValueError("PeaWork base URL must be an http(s) URL")
     if parsed.query or parsed.fragment:
         raise ValueError("PeaWork base URL cannot contain a query string or fragment")
+    if parsed.username or parsed.password:
+        raise ValueError("PeaWork base URL cannot contain embedded credentials")
+    host = (parsed.hostname or "").lower()
+    if host in {"localhost"} or host.endswith(".localhost"):
+        raise ValueError("PeaWork base URL must not point at a loopback address")
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    if address is not None and (address.is_private or address.is_loopback or address.is_link_local
+                                 or address.is_reserved or address.is_multicast or address.is_unspecified):
+        raise ValueError("PeaWork base URL must not point at a private or reserved address")
     return url
 
 
@@ -69,6 +82,8 @@ def validate_env_name(value: str) -> str:
     name = str(value or "").strip()
     if not ENV_NAME.match(name):
         raise ValueError("credential_env must be a valid environment variable name")
+    if not name.startswith("PEAWORK_"):
+        raise ValueError("credential_env must start with PEAWORK_ so bridge credentials cannot reference unrelated server secrets")
     return name
 
 

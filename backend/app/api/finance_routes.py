@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.api.tenant import entity_for_company, require_company_access, validate_account_ids
 from app.core.db import get_db
+from app.core.timeutil import utcnow
 from app.domain.models import (
     Account, BankAccount, BankReconciliation, BankStatementLine, Budget, Company,
     CreditDebitNote, Currency, DocumentLink, ExchangeRate, FixedAsset, GoodsReceipt,
@@ -211,7 +212,7 @@ def _post_journal(db: Session, company_id: int, posting_date: date, reference: s
     account_ids = [account_id for account_id, _, _ in debits + credits]
     validate_account_ids(db, company_id, account_ids)
     entry = JournalEntry(company_id=company_id, reference=reference[:60], description=description[:240],
-                         posting_date=posting_date, status="posted", posted_at=datetime.utcnow(),
+                         posting_date=posting_date, status="posted", posted_at=utcnow(),
                          source_type=source_type, source_id=str(source_id) if source_id is not None else None,
                          reversal_of_id=reversal_of_id)
     for account_id, amount, memo in debits:
@@ -597,7 +598,7 @@ def auto_match_bank(recon_id: int, data: AutoMatchIn, db: Session = Depends(get_
             score, entry, journal_line = best
             line.status = "matched"
             line.matched_journal_id = entry.id
-            line.matched_at = datetime.utcnow()
+            line.matched_at = utcnow()
             line.confidence = score
             used_line_ids.add(journal_line.id)
             matched += 1
@@ -620,7 +621,7 @@ def auto_match_bank(recon_id: int, data: AutoMatchIn, db: Session = Depends(get_
                 continue
             line.matched_journal_id = entry.id
             line.status = "clearing"
-            line.matched_at = datetime.utcnow()
+            line.matched_at = utcnow()
             line.confidence = 0
     recon.status = "reconciled" if all(line.status == "matched" for line in lines) else "in_review"
     _audit(db, "auto_match", "bank_reconciliation", recon.id, f"matched={matched}; auto_posted={len(remaining) if data.auto_post_unmatched else 0}")
@@ -704,7 +705,7 @@ def reverse_note(note_id: int, data: ReverseIn, db: Session = Depends(get_db),
     reversal = _reverse_journal(db, note.journal_entry_id, principal, data.reversal_date)
     note.status = "reversed"
     note.reversal_journal_id = reversal.id
-    note.reversed_at = datetime.utcnow()
+    note.reversed_at = utcnow()
     _audit(db, "reverse", "credit_debit_note", note.id, note.number)
     db.commit()
     return {**_note_view(note), "reversal_journal_id": reversal.id}

@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.db import get_db
+from app.core.timeutil import utcnow
 from app.domain.models import User, RolePermission, UserRole, AuthSession
 from .rules import decode_access_token, authorize
 
@@ -16,7 +17,7 @@ bearer=HTTPBearer(auto_error=False)
 def validate_access_session(db: Session, payload: dict) -> dict:
     """An access token is only usable while its issuing session is still active."""
     session = db.scalar(select(AuthSession).where(AuthSession.token_id == payload["jti"]))
-    if not session or session.revoked_at or session.expires_at <= datetime.utcnow():
+    if not session or session.revoked_at or session.expires_at <= utcnow():
         raise ValueError("Access session is no longer active")
     return payload
 

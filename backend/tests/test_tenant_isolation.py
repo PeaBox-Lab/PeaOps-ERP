@@ -32,6 +32,95 @@ def _seed_company_with_admin(db, code: str, username: str = "admin", perms=("adm
     return company
 
 
+def test_company_admin_wildcard_cannot_cross_tenant():
+    """Regression (2026-12-10 audit): a company admin holding 'admin:*' is
+    tenant-bound like every other company user. Only 'super_admin:*' (platform)
+    may cross companies. The authorization middleware previously treated
+    'admin:*' as a cross-company bypass, and the warehouse/item endpoints
+    repeated that mistake inline, so a company admin could read and write
+    any other tenant by changing company_id."""
+    suffix = uuid.uuid4().hex[:8]
+    with SessionLocal() as db:
+        victim = _seed_company_with_admin(db, f"WLK-A-{suffix}")
+        attacker = _seed_company_with_admin(db, f"WLK-B-{suffix}", perms=("admin:*",))
+        db.add(Item(company_id=victim.id, sku=f"WLK-{suffix}", name="Victim item"))
+        db.commit()
+        victim_id, attacker_id = victim.id, attacker.id
+
+    h = _auth(attacker_id, "admin", "Admin@123456")
+
+    # Query-param read across tenants must be denied.
+    r = client.get(f"/api/v1/items?company_id={victim_id}", headers=h)
+    assert r.status_code == 403, r.text
+
+    # Body-company write across tenants must be denied and persist nothing.
+    r = client.post("/api/v1/items", json={"company_id": victim_id, "sku": f"WX-{suffix}", "name": "sneak"}, headers=h)
+    assert r.status_code == 403, r.text
+    r = client.post("/api/v1/warehouses", json={"company_id": victim_id, "code": f"WX{suffix[:6]}", "name": "sneak"}, headers=h)
+    assert r.status_code == 403, r.text
+    with SessionLocal() as db:
+        assert not db.query(Item).filter(Item.sku == f"WX-{suffix}").first()
+
+    # Query-param write (CRM task) across tenants must be denied.
+    r = client.post(f"/api/v1/tasks?company_id={victim_id}&title=sneak", headers=h)
+    assert r.status_code == 403, r.text
+
+
+def test_super_admin_cross_tenant_and_legitimate_company_switch():
+    """Platform super admins retain cross-company access, and a company admin
+    who belongs to a holding group can still switch into a group company
+    (switch-company does its own accessible-company check)."""
+    from app.domain.models import Group, GroupCompany, GroupMember
+
+    suffix = uuid.uuid4().hex[:8]
+    with SessionLocal() as db:
+        home = _seed_company_with_admin(db, f"SW-HOME-{suffix}", perms=("admin:*",))
+        other = _seed_company_with_admin(db, f"SW-OTH-{suffix}", perms=("admin:*",))
+        platform = _seed_company_with_admin(db, f"SW-PLAT-{suffix}", perms=("super_admin:*",))
+        outsider = _seed_company_with_admin(db, f"SW-OUT-{suffix}", perms=("admin:*",))
+        group = Group(name=f"Holdings-{suffix}")
+        db.add(group); db.flush()
+        db.add_all([GroupCompany(group_id=group.id, company_id=home.id),
+                    GroupCompany(group_id=group.id, company_id=other.id)])
+        home_user = db.query(User).filter(User.company_id == home.id, User.username == "admin").one()
+        db.add(GroupMember(group_id=group.id, user_id=home_user.id))
+        db.add(Item(company_id=other.id, sku=f"SW-{suffix}", name="Other item"))
+        db.commit()
+        home_id, other_id, plat_id, out_id = home.id, other.id, platform.id, outsider.id
+
+    # Platform super admin may read across tenants.
+    h_plat = _auth(plat_id, "admin", "Admin@123456")
+    r = client.get(f"/api/v1/items?company_id={other_id}", headers=h_plat)
+    assert r.status_code == 200, r.text
+    assert any(x["sku"] == f"SW-{suffix}" for x in r.json())
+
+    # Group member company admin can switch into the other group company...
+    h_home = _auth(home_id, "admin", "Admin@123456")
+    r = client.post("/api/v1/auth/switch-company", json={"company_id": other_id}, headers=h_home)
+    assert r.status_code == 200, r.text
+    assert r.json()["company_id"] == other_id
+
+    # ...but not into a company outside the group.
+    r = client.post("/api/v1/auth/switch-company", json={"company_id": out_id}, headers=h_home)
+    assert r.status_code == 403, r.text
+
+
+def test_prometheus_metrics_scrapeable_without_user_auth():
+    """Regression (2026-12-10 audit): Prometheus scrapes /metrics/prometheus
+    with no user token (deployment/monitoring/prometheus.yml), but the
+    authorization middleware required data:view, so the scrape always got
+    401 and the peaops-api target was permanently down. Metrics expose only
+    aggregate counters/version, and the production proxy never forwards
+    /metrics externally, so the endpoint is public like /health."""
+    r = client.get("/metrics/prometheus")
+    assert r.status_code == 200, r.text
+    assert "peaops_requests_total" in r.text
+
+    # Public metrics must not widen API access.
+    r = client.get("/api/v1/invoices?company_id=1")
+    assert r.status_code == 401, r.text
+
+
 def test_company_cannot_read_other_company_items():
     suffix = uuid.uuid4().hex[:8]
     with SessionLocal() as db:
@@ -70,3 +159,79 @@ def test_company_cannot_read_other_company_items():
     assert r.status_code == 403
     with SessionLocal() as db:
         assert not db.query(Item).filter(Item.sku == f"BRESP-{suffix}").first()
+
+
+def test_list_endpoints_exist_and_stay_tenant_scoped():
+    """Regression (2026-12-10 audit, frontend P0-2): the web UI lists payments,
+    journal entries, supplier quotes, inventory movements/policies/reservations,
+    stock transfers, approvals and admin users/roles, but the backend only had
+    POST handlers for them, so every View tab 405d. The new GET endpoints must
+    exist, return the caller's company rows, and deny other companies."""
+    from datetime import date as _date
+
+    from app.domain.models import Invoice, Party, Payment
+
+    suffix = uuid.uuid4().hex[:8]
+    with SessionLocal() as db:
+        owner = _seed_company_with_admin(db, f"LST-A-{suffix}", perms=("finance:payment", "data:view", "admin:users", "admin:roles"))
+        attacker = _seed_company_with_admin(db, f"LST-B-{suffix}", perms=("admin:*",))
+        party = Party(company_id=owner.id, party_type="customer", code=f"C-{suffix}", name="List party")
+        db.add(party); db.flush()
+        invoice = Invoice(company_id=owner.id, party_id=party.id, invoice_type="ar", number=f"INV-{suffix}",
+                          invoice_date=_date(2026, 11, 1), due_date=_date(2026, 12, 1), total_amount=100, status="open")
+        db.add(invoice); db.flush()
+        payment = Payment(company_id=owner.id, party_id=party.id, payment_type="receipt",
+                          reference=f"RCPT-{suffix}", payment_date=_date(2026, 11, 2), amount=100, unallocated_amount=100)
+        db.add(payment); db.commit()
+        owner_id, attacker_id, payment_id, invoice_id = owner.id, attacker.id, payment.id, invoice.id
+
+    h_owner = _auth(owner_id, "admin", "Admin@123456")
+    h_attacker = _auth(attacker_id, "admin", "Admin@123456")
+
+    for path in ("payments", "journal-entries", "supplier-quotes", "inventory/movements",
+                 "inventory/policies", "inventory/reservations", "stock-transfers", "approvals",
+                 "admin/users", "admin/roles"):
+        r = client.get(f"/api/v1/{path}?company_id={owner_id}", headers=h_owner)
+        assert r.status_code == 200, (path, r.text)
+        r = client.get(f"/api/v1/{path}?company_id={owner_id}", headers=h_attacker)
+        assert r.status_code == 403, (path, r.text)
+
+    # The seeded payment is visible in its own tenant's list.
+    r = client.get(f"/api/v1/payments?company_id={owner_id}", headers=h_owner)
+    assert any(x["id"] == payment_id for x in r.json())
+
+    # Path-ID write across tenants: allocate another company's payment -> 403.
+    r = client.post(f"/api/v1/payments/{payment_id}/allocate", json={"invoice_id": invoice_id, "amount": 10}, headers=h_attacker)
+    assert r.status_code == 403, r.text
+    with SessionLocal() as db:
+        unchanged = db.get(Payment, payment_id)
+        assert str(unchanged.unallocated_amount) in ("100", "100.00")
+
+
+def test_platform_settings_and_provisioning_require_super_admin():
+    """Regression (2026-12-10 audit, backend P0-3/P0-5): SMTP and SSO settings
+    are platform-wide singletons, yet any tenant company admin (admin:*)
+    satisfied the old admin:smtp check and could repoint platform mail/SSO.
+    Tenant/company provisioning likewise only needed admin:* via the legacy
+    admin:tenants/admin:company permissions. All now require super_admin:*."""
+    suffix = uuid.uuid4().hex[:8]
+    with SessionLocal() as db:
+        tenant_admin = _seed_company_with_admin(db, f"PLT-A-{suffix}", perms=("admin:*",))
+        platform = _seed_company_with_admin(db, f"PLT-P-{suffix}", perms=("super_admin:*",))
+        tenant_id, plat_id = tenant_admin.id, platform.id
+
+    h_tenant = _auth(tenant_id, "admin", "Admin@123456")
+    h_plat = _auth(plat_id, "admin", "Admin@123456")
+
+    for path in ("/api/v1/admin/smtp-settings", "/api/v1/admin/sso-settings"):
+        assert client.put(path, json={}, headers=h_tenant).status_code == 403
+        assert client.put(path, json={}, headers=h_plat).status_code == 200
+
+    # Bare company creation and legacy tenant provisioning are platform-only.
+    r = client.post("/api/v1/companies", json={"code": f"BARE{suffix[:6]}", "name": "Bare", "base_currency": "INR"}, headers=h_tenant)
+    assert r.status_code == 403, r.text
+
+    # A company admin's company list is scoped to accessible companies only.
+    r = client.get("/api/v1/companies", headers=h_tenant)
+    assert r.status_code == 200, r.text
+    assert all(c["id"] == tenant_id for c in r.json())

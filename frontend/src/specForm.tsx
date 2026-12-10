@@ -77,10 +77,10 @@ function useLineRemoteOptions(columns: LineSpec[] | undefined) {
   return cache;
 }
 
-export default function SpecForm({ spec, resolvePath, recordId, onDone }: { spec: FormSpec; resolvePath: (recordId: string, values: Record<string, string>) => string; recordId?: boolean; onDone: (msg: string) => void }) {
+export default function SpecForm({ spec, resolvePath, recordId, initialRecord, onDone }: { spec: FormSpec; resolvePath: (recordId: string, values: Record<string, string>) => string; recordId?: boolean; initialRecord?: string; onDone: (msg: string) => void }) {
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(spec.fields.map(f => [f.key, f.def ?? (f.type === 'date' ? today() : f.type === 'checkbox' ? 'false' : '')])));
   const [lineRows, setLineRows] = useState<Array<Record<string, string>>>(() => (spec.lines ? Array.from({ length: spec.lines.minRows ?? 1 }, () => Object.fromEntries(spec.lines!.columns.map(c => [c.key, c.def ?? '']))) : []));
-  const [record, setRecord] = useState('1');
+  const [record, setRecord] = useState(initialRecord ?? '1');
   const [error, setError] = useState(''); const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
   const remote = useRemoteOptions(spec.fields);
   const lineRemote = useLineRemoteOptions(spec.lines?.columns);

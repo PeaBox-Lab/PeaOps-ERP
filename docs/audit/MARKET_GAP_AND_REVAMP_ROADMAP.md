@@ -213,3 +213,98 @@ Until then the accurate classification remains: **controlled pilot candidate wit
 - Market themes: finance/GL/AP/AR/bank/budget/multi-currency, inventory valuation/reorder, sales/CRM, procurement, reporting, RBAC/audit; India GST IRN/e-way bill/GSTR/TDS/TCS/PF/ESI/PT.
 - Existing internal evidence: `docs/audit/CODE_AUDIT.md`, `docs/audit/USABILITY_AUDIT.md`, `docs/audit/PHASE_A_COMPLETED.md`, `docs/ROADMAP.md`, `docs/ADVANCED_ROADMAP.md`, `docs/operations/PRODUCTION_READINESS_CHECKLIST.md`.
 - Prior load baseline: 25 VUs / 30 s / 2,143 requests / 0 failures / p95 ≈ 406 ms / ~67 req/s (read-only smoke; not a write-path certificate).
+
+---
+
+## 8. Addendum 2026-12-10 — audit and re-sequenced future roadmap
+
+Full evidence: `docs/audit/AUDIT_2026-12-10.md`. Headline corrections to §3–§4:
+Phase 2 CRM/manufacturing/service/inventory-depth are **scaffolding-shallow**
+(create/list only; opportunity stage/probability were discarded; no
+issue/receipt, tickets, lot dimensions), Phase 3 is **absent** (no
+IRN/GSTR/e-way/TDS code), and Phase 4 infra exists **without CI gates**
+(PG migration job, k6, restore drill). Test count is now **170**.
+
+### Phase 2A — Hardening sprint (Done, 2026-12-10)
+Cross-tenant `admin:*` bypass closed (middleware + inline checks + task
+creation), `allocate_payment` path-ID tenant check, platform-only SMTP/SSO
+settings and tenant/company provisioning, PeaWork `credential_env` prefix +
+private-URL SSRF block, 11 missing GET list endpoints (incl. approvals queue),
+frontend refresh-token persistence / download-branch / record-ID seeding /
+CRM query contracts, clean-install bootstrap (`bootstrap_first_admin.py`) +
+Linux seed env passthrough, CI e2e transaction seed, production docs
+disabled, demo credentials removed from the production quick-start,
+`datetime.utcnow` eliminated (840 → 3 warnings). Exit evidence: 170 tests,
+tsc/build, migration up/down/up, live API smoke (metrics 200 unauthenticated,
+protected 401; production `/docs` 404).
+
+### Phase 2B — Authorization uniformity + CRM completion (next)
+1. Sweep legacy `routes.py`: per-endpoint `require_permission` +
+   `require_company_access`/`entity_for_company` on every route; validate
+   every foreign ID against the company (BOM, maintenance, treasury,
+   opportunity, bank GL, payment bank account, notifications).
+2. Permission catalog: reject unknown permissions; nobody grants
+   `super_admin:*`/`admin:*`/platform permissions unless platform; no
+   granting permissions the creator doesn’t hold; align SoD pairs and the
+   three manual tenant-check styles into `tenant.py` helpers; add `hr:view`/
+   `payroll:view` (mask PAN/UAN) and take `decided_by`/`approved_by` from the
+   principal, never the client.
+3. Session/MFA hardening: revoke sessions on password change + deactivation;
+   check `user.active` in session validation; revoke prior session on
+   switch-company; refresh-reuse detection; MFA setup as authenticated POST
+   with password re-auth, reset requires password (+TOTP/refresh), failures
+   count to lockout, constant-time compare + replay cache.
+4. Secrets & audit: encrypt SMTP/SSO/MFA secrets (envelope/env-held key,
+   following the PeaWork env-reference pattern); Redis-backed rate limiting
+   on auth/MFA/email/export/integration triggers honouring trusted proxies;
+   thread the actor into every `AuditEvent` and audit HR mutations/deletes;
+   PeaWork egress allowlist (configurable host/IP policy) for DNS-rebinding.
+5. Record-only postings: journal atomically on invoice/payment post (or
+   rename + force sync); integrated endpoints fail 409 when profile/match is
+   incomplete instead of completing with `journal_id=None`; delete the
+   legacy non-GL depreciate route; landed-cost allocation to inventory/GL.
+6. CRM completion: persist `Opportunity.stage`/`probability` (migration),
+   seed default pipeline stages on provisioning, lead→party/quote
+   conversion, activities timeline, forecast view; projects: milestones,
+   budget consumption vs profitability, billable time → invoice draft.
+7. Frontend P1s: DELETE plumbing + HR edit pages; settings forms prefilled
+   from GET (never demo defaults); exact per-action permissions; format 422
+   arrays legibly; dashboard/search keyed by company; remove `?? 1` fallbacks
+   and stale fixed form dates.
+**Acceptance:** every route has endpoint-level permission + tenant check
+(with a routing-inventory test); cross-tenant probes (query/body/path-ID/
+foreign-ID) all 403; CRM create→stage→convert→quote→invoice path tested.
+
+### Phase 2C — Lifecycle and depth modules
+Document cancel/void/edit for operational documents; manufacturing
+issue/receipt/scrap/yield/WIP + costing journals; service tickets with SLA
+timers (or explicitly descope); inventory lot/serial dimensions on balances,
+expiry, cycle counts; each module ships create→approve→post→report→reverse
+tenant tests before it is called done.
+
+### Phase 3 — India compliance and reporting engine (parallel, before GA claims)
+GST IRN registration/QR + cancellation with persisted AckNo; GSTR-1/GSTR-3B
+exports reconciled to GL; e-way bill generation/cancellation; TDS/TCS on
+AP/payments with challan + 26AS-style reconciliation; payroll statutory
+exports/challans (PeaWork-owned where the bridge is used); real report
+scheduler worker (persisted `ReportRun` results, `as_of` honoured by every
+report type, scheduled delivery). **Acceptance:** accountant exports a
+month’s statutory pack and reconciles it to GL without spreadsheet stitching.
+
+### Phase 4 — Release evidence (unchanged items, now with owners/gates)
+Real PostgreSQL migration CI job (upgrade→downgrade→upgrade) and a frozen
+baseline snapshot (kill `create_all` subversion; renumber/document the
+0011→0022 jump); k6 **write-path** gate and restore-drill job in CI;
+pinned actions by SHA + hashed Python lockfile + signed artifacts/provenance
+(Sigstore) + SBOM; delete orphan `docker-compose.yml` and tracked debug
+scripts; container hardening (digests, `cap_drop`, read-only, limits);
+Alertmanager real receiver + labeled metrics; HA/PITR option with published
+RTO/RPO; OIDC evidence against a real IdP + SCIM decision; true GDPR
+erasure workflow; `CODEOWNERS` + branch protection; refresh
+`FEATURE_CATALOG`, production checklist and test counts from code (single
+source: route/test inventory generated in CI).
+
+**Sequencing rule:** no new module is “Done” without its
+create→approve→post→report→reverse tenant-scoped acceptance path; no GA
+label until Phase 3 acceptance and the §6 evidence gates (Playwright, k6
+write-path, restore drill, PG migrations) are linked, not asserted.

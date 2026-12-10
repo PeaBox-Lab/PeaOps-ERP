@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.api.finance_routes import _audit, _post_source_journal
 from app.api.tenant import require_company_access
 from app.core.db import get_db
+from app.core.timeutil import utcnow
 from app.domain.models import (
     Account, Company, IntegrationEvent, JournalEntry, PeaworkConnection,
 )
@@ -264,8 +265,8 @@ def _post_payroll_bundle(db: Session, connection: PeaworkConnection, run_raw: di
     event.result_type = "journal_entry"
     event.result_id = str(journal_id)
     event.details = details
-    event.completed_at = datetime.utcnow()
-    connection.last_success_at = datetime.utcnow()
+    event.completed_at = utcnow()
+    connection.last_success_at = utcnow()
     _audit(db, "import_payroll", SOURCE_TYPE, run["id"], f"journal_entry={journal_id}")
     db.commit()
     db.refresh(event)
@@ -330,8 +331,8 @@ def _post_claim_bundle(db: Session, connection: PeaworkConnection, claim_raw: di
     event.result_type = "journal_entry"
     event.result_id = str(entry.id)
     event.details = details
-    event.completed_at = datetime.utcnow()
-    connection.last_success_at = datetime.utcnow()
+    event.completed_at = utcnow()
+    connection.last_success_at = utcnow()
     _audit(db, "import_expense_claim", CLAIM_SOURCE_TYPE, claim.claim_id, f"journal_entry={entry.id}")
     db.commit()
     db.refresh(event)
@@ -396,7 +397,7 @@ def test_connection(data: CompanyIn, db: Session = Depends(get_db),
     runs = _fetch_json(connection, "/api/v1/payroll-runs")
     if not isinstance(runs, list):
         raise HTTPException(502, "PeaWork payroll-run response is not a list")
-    connection.last_success_at = datetime.utcnow()
+    connection.last_success_at = utcnow()
     db.commit()
     return {"ok": True, "organization_id": connection.organization_id, "run_count": len(runs)}
 

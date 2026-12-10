@@ -394,3 +394,25 @@ def test_peawork_rules_reject_non_terminal_and_invalid_claims():
         normalize_claim(_claim(currency="IN"))
     with pytest.raises(ValueError, match="greater than zero"):
         normalize_claim(_claim(amount=0))
+
+
+def test_peawork_connection_rejects_secret_env_names_and_private_urls():
+    """Regression (2026-12-10 audit, backend P0-4): credential_env previously
+    accepted any env-var name, so a tenant integration operator could point
+    base_url at their server, name PEAOPS_SECRET_KEY as the credential env,
+    and receive the platform signing secret as a Bearer token on the
+    connection test/pull. Credential env names must now be PEAWORK_-prefixed,
+    and base URLs must not target private/loopback/link-local addresses."""
+    from app.domain.peawork_rules import normalize_base_url, validate_env_name
+
+    with pytest.raises(ValueError, match="PEAWORK_"):
+        validate_env_name("PEAOPS_SECRET_KEY")
+    with pytest.raises(ValueError, match="PEAWORK_"):
+        validate_env_name("DATABASE_URL")
+    assert validate_env_name("PEAWORK_SESSION_TOKEN") == "PEAWORK_SESSION_TOKEN"
+
+    for url in ("http://169.254.169.254/latest/meta-data", "http://10.0.0.5:8000",
+                "http://192.168.1.20/api", "http://localhost:8000", "https://user:pass@hr.example.test"):
+        with pytest.raises(ValueError):
+            normalize_base_url(url)
+    assert normalize_base_url("https://hr.example.test") == "https://hr.example.test"

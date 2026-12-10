@@ -37,8 +37,8 @@ async function tryRefresh(s: Session): Promise<Session | null> {
         body: JSON.stringify({ refresh_token: s.refresh }),
       });
       if (!res.ok) return null;
-      const data = await res.json() as { access_token: string; expires_in: number };
-      const fresh: Session = { ...s, token: data.access_token, expiresAt: Date.now() + data.expires_in * 1000 };
+      const data = await res.json() as { access_token: string; refresh_token?: string; expires_in: number };
+      const fresh: Session = { ...s, token: data.access_token, refresh: data.refresh_token ?? s.refresh, expiresAt: Date.now() + data.expires_in * 1000 };
       saveSession(fresh);
       return fresh;
     } catch {

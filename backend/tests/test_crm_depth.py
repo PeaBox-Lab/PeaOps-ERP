@@ -83,3 +83,25 @@ def test_task_requires_company_scope():
     # Same headers cannot create in company B
     resp_b = client.post(f"/api/v1/tasks?company_id={company_b}&title=Task+B", headers=headers_a)
     assert resp_b.status_code == 403, resp_b.text
+
+def test_list_tasks_and_foreign_lead_rejected():
+    company_id, _ = _seed("CRM-LIST", ("data:write", "data:view", "sales:write"))
+    other_id, _ = _seed("CRM-LIST-OTH", ("data:write", "data:view", "sales:write"))
+    headers = _auth(company_id)
+
+    resp = client.post(f"/api/v1/tasks?company_id={company_id}&title=Listed+task", headers=headers)
+    assert resp.status_code == 200, resp.text
+
+    resp = client.get(f"/api/v1/tasks?company_id={company_id}", headers=headers)
+    assert resp.status_code == 200, resp.text
+    assert any(t["title"] == "Listed task" for t in resp.json())
+
+    # A lead from another company cannot be attached to a task here.
+    with SessionLocal() as db:
+        from app.domain.models import Lead
+        foreign_lead = Lead(company_id=other_id, name="Foreign lead")
+        db.add(foreign_lead); db.commit()
+        foreign_lead_id = foreign_lead.id
+
+    resp = client.post(f"/api/v1/tasks?company_id={company_id}&title=Bad+link&lead_id={foreign_lead_id}", headers=headers)
+    assert resp.status_code == 404, resp.text

@@ -102,6 +102,12 @@ jobs:
           docker compose --env-file deployment/server/.env.production \
             -f deployment/server/docker-compose.production.yml \
             exec -T -e PYTHONPATH=/app api python /tmp/seed_pilot_demo.py
+          docker compose --env-file deployment/server/.env.production \
+            -f deployment/server/docker-compose.production.yml \
+            cp deployment/server/scripts/seed_demo_transactions.py api:/tmp/seed_demo_transactions.py
+          docker compose --env-file deployment/server/.env.production \
+            -f deployment/server/docker-compose.production.yml \
+            exec -T -e PYTHONPATH=/app api python /tmp/seed_demo_transactions.py
       - name: Set up Node
         uses: actions/setup-node@v4
         with:

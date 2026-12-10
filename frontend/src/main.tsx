@@ -56,9 +56,10 @@ function EntityPage({ page, record }: { page: PageCfg; record?: string }) {
   const runAction = async () => {
     const a = action; if (!a) return; setError(''); setMsg('');
     try {
-      if (a.method === 'GET' && /\.(pdf|xml|csv|xlsx|json)$/i.test(a.path(actionValue))) {
-        if (a.download) await apiDownload(a.path(actionValue), a.download);
-        else await apiPreview(a.path(actionValue));
+      const actionPath = a.path(actionValue);
+      if (a.method === 'GET' && (a.download || /\.(pdf|xml|csv|xlsx|json)(\?|$)/i.test(actionPath))) {
+        if (a.download) await apiDownload(actionPath, a.download);
+        else await apiPreview(actionPath);
         setMsg('Document opened');
         return;
       }
@@ -83,7 +84,7 @@ function EntityPage({ page, record }: { page: PageCfg; record?: string }) {
     {tab === 'view' && page.getPath && <section className="panel"><DataTable rows={rows} loading={loading} empty={page.empty} onRowClick={r => { if (r.id !== undefined) setActionValue(String(r.id)); }} /></section>}
     {tab === 'create' && page.form && <TypedForm kind={page.form} onDone={m => { setMsg(m); void load(); }} />}
     {tab === 'create' && page.spec && !page.form && <SpecForm spec={page.spec} resolvePath={(_, values) => typeof page.post!.path === 'function' ? page.post!.path(values) : page.post!.path} onDone={m => { setMsg(m); void load(); }} />}
-    {tab === 'actions' && action && <section className="panel"><p className="eyebrow">ACTION</p><h2>{action.label}</h2><div className="formInline">{!action.spec && <Field label="Record ID" value={actionValue} onChange={setActionValue} />}<Select label="Action" value={String(actionIndex)} onChange={v => { const i = Number(v); setActionIdx(i); }} options={actions.map((a, i) => [String(i), a.label])} /></div>{action.spec ? <SpecForm key={action.label} spec={action.spec} resolvePath={id => action.path(id)} recordId={true} onDone={m => { setMsg(m); void load(); }} /> : <button className="primary" onClick={() => void runAction()}>Run</button>}</section>}
+    {tab === 'actions' && action && <section className="panel"><p className="eyebrow">ACTION</p><h2>{action.label}</h2><div className="formInline">{!action.spec && <Field label="Record ID" value={actionValue} onChange={setActionValue} />}<Select label="Action" value={String(actionIndex)} onChange={v => { const i = Number(v); setActionIdx(i); }} options={actions.map((a, i) => [String(i), a.label])} /></div>{action.spec ? <SpecForm key={`${action.label}:${actionValue}`} spec={action.spec} resolvePath={id => action.path(id)} recordId={true} initialRecord={actionValue} onDone={m => { setMsg(m); void load(); }} /> : <button className="primary" onClick={() => void runAction()}>Run</button>}</section>}
   </>);
 }
 
@@ -482,7 +483,7 @@ const M: ModuleCfg[] = [
   { id: 'crm', label: 'CRM', icon: '◓', pages: [
     { id: 'leads', title: 'Leads', getPath: '/leads', form: 'lead', post: { label: 'Create lead', path: '/leads', body: '{}' }, empty: 'No leads yet.' },
     { id: 'opportunities', title: 'Opportunities', getPath: '/opportunities', form: 'opportunity', post: { label: 'Create opportunity', path: '/opportunities', body: '{}' }, empty: 'No opportunities yet.' },
-    { id: 'crm-pipeline', title: 'Pipeline stages', getPath: '/pipeline-stages', post: { label: 'Add stage', path: '/pipeline-stages', body: '{}' }, spec: { title: 'New pipeline stage', fields: [
+    { id: 'crm-pipeline', title: 'Pipeline stages', getPath: '/pipeline-stages', post: { label: 'Add stage', path: '/pipeline-stages', body: '{}' }, spec: { title: 'New pipeline stage', query: true, fields: [
       { key: 'code', label: 'Stage code', required: true, def: 'prospecting' },
       { key: 'name', label: 'Stage name', required: true, def: 'Prospecting' },
       { key: 'sort_order', label: 'Sort order', type: 'number', def: '1', min: 0 },
@@ -490,7 +491,7 @@ const M: ModuleCfg[] = [
       { key: 'is_won', label: 'Won stage', type: 'checkbox', def: 'false' },
       { key: 'is_lost', label: 'Lost stage', type: 'checkbox', def: 'false' },
     ] }, empty: 'No pipeline stages yet.' },
-    { id: 'crm-tasks', title: 'CRM tasks', getPath: '/tasks', post: { label: 'Create task', path: '/tasks', body: '{}' }, spec: { title: 'New CRM task', fields: [
+    { id: 'crm-tasks', title: 'CRM tasks', getPath: '/tasks', post: { label: 'Create task', path: '/tasks', body: '{}' }, spec: { title: 'New CRM task', query: true, fields: [
       { key: 'lead_id', label: 'Lead ID (optional)', type: 'number', def: '', min: 0 },
       { key: 'opportunity_id', label: 'Opportunity ID (optional)', type: 'number', def: '', min: 0 },
       { key: 'title', label: 'Title', required: true, def: 'Follow up on proposal' },

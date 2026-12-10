@@ -1,6 +1,23 @@
 
 # Changelog
 
+## Unreleased — 2026-12-10 audit & hardening sprint (Phase 2A)
+### Fixed
+- Cross-tenant bypass: company admins (`admin:*`) could cross tenants on middleware-only endpoints; middleware and inline warehouse/item checks now honour `super_admin:*`-only crossing (switch-company exempt via its own accessible-company check). `allocate_payment` now tenant-checks the payment by path ID.
+- Platform settings/provisioning: SMTP/SSO singleton settings, bare company creation and legacy tenant provisioning now require `super_admin:*`; `GET /companies` is scoped to accessible companies.
+- PeaWork bridge SSRF/env exfiltration: `credential_env` must start with `PEAWORK_`; base URLs reject embedded credentials and private/loopback/link-local/reserved literal IPs.
+- Frontend: silent refresh now persists the rotated refresh token; download actions with query strings (CSV/XLSX/PeaWork dumps) actually download; spec actions seed the record ID from row-click/deep-link instead of always targeting record 1; CRM pipeline/task forms send query params; pipeline stages sort ascending and task lead/opportunity links are company-validated.
+
+### Added
+- GET list endpoints the UI already called: payments, journal entries, supplier quotes, inventory movements/policies/reservations, stock transfers, approvals, admin users/roles, CRM tasks — all tenant-scoped with regression tests.
+- `deployment/server/scripts/bootstrap_first_admin.py`: clean (non-demo) installs now bootstrap the first company + superadmin (forced password change); both installers run it, and the Linux installer passes superadmin env to both seeds. CI e2e now seeds demo transactions (`INV00001`).
+- Production/staging API docs (`/docs`, `/redoc`, `/openapi.json`) disabled in FastAPI and unproxied in prod nginx; Prometheus metrics endpoint scrapeable without a user token (was 401).
+- `app/core/timeutil.utcnow()` replacing deprecated `datetime.utcnow()` (suite warnings 840 → 3).
+- `docs/audit/AUDIT_2026-12-10.md` and roadmap §8 (Phase 2A done; 2B/2C/3/4 re-sequenced).
+
+### Changed
+- Backend suite expanded from 163 to 170 passing tests. README quick-start no longer enables demo seeding; demo credentials are local-evaluation only.
+
 ## Unreleased — PeaWork expense-claim bridge
 ### Added
 - Terminal `reimbursed` expense claims can be pulled from PeaWork `/api/v2/expense_claims/{id}` or imported from an offline JSON dump into one source-keyed GL journal per claim.

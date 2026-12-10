@@ -4,7 +4,7 @@ from fastapi.responses import JSONResponse
 from app.core.db import SessionLocal
 from .policy import permission_for
 from .rules import authorize
-from .service import principal_from_token
+from .service import is_wildcard, principal_from_token
 import json
 
 async def authorization_policy(request: Request, call_next):
@@ -25,10 +25,13 @@ async def authorization_policy(request: Request, call_next):
         detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
         return JSONResponse(status_code=401, content={'detail': detail})
 
-    # Enforce company isolation for non-wildcard users
-    perms = set(principal.get('permissions', []))
-    is_wildcard = 'admin:*' in perms or 'super_admin:*' in perms
-    if not is_wildcard:
+    # Enforce company isolation for non-platform users. Only super_admin:*
+    # (platform) principals may cross tenants; a company admin holding
+    # 'admin:*' stays tenant-bound, matching require_company_access below
+    # service.is_wildcard. switch-company is exempt because it targets a
+    # *different* company by design and performs its own authoritative
+    # accessible-company check in the endpoint.
+    if not is_wildcard(principal) and request.url.path != '/api/v1/auth/switch-company':
         token_company = str(principal.get('company_id', ''))
         # query params
         q_company = request.query_params.getlist('company_id')

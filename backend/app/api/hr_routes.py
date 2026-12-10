@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
+from app.core.timeutil import utcnow
 from app.domain.models import (
     Company, Department, Designation, Employee, Attendance, LeaveBalance,
     LeaveRequest, SalaryStructure, PayrollRun, Payslip, ExpenseClaim,
@@ -345,7 +346,7 @@ def approve_leave(request_id: int, data: LeaveDecision, db: Session = Depends(ge
     else:
         obj.status = "rejected"
     obj.approved_by = data.decided_by
-    obj.decided_at = datetime.utcnow()
+    obj.decided_at = utcnow()
     _commit(db); db.refresh(obj)
     return _dict(obj, LEAVE_REQUEST_FIELDS)
 
@@ -545,7 +546,7 @@ def approve_expense_claim(claim_id: int, data: ExpenseClaimDecision, db: Session
         raise HTTPException(409, "Expense claim is not pending")
     obj.status = "approved" if data.approved else "rejected"
     obj.approved_by = data.decided_by
-    obj.approved_at = datetime.utcnow()
+    obj.approved_at = utcnow()
     _commit(db); db.refresh(obj)
     return _dict(obj, CLAIM_FIELDS)
 

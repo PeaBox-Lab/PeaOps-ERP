@@ -9,9 +9,10 @@ from sqlalchemy import select, func, or_, String
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from app.core.db import get_db
+from app.core.timeutil import utcnow
 from app.core.config import settings
 from app.security.rules import hash_password, verify_password, create_access_token, normalize_permissions, create_refresh_token, hash_refresh_token, decode_access_token, validate_password
-from app.security.service import permissions_for_user, require_permission, is_wildcard, principal_from_token
+from app.security.service import permissions_for_user, require_permission, is_wildcard, principal_from_token, current_principal
 from app.security.sod import validate_role_permissions, require_distinct_actor, require_version, require_approved_record
 from app.security.mfa import generate_secret, verify_totp
 from app.services.pdf_maker import build_document, pdf_text
@@ -80,14 +81,20 @@ def invoice_view(obj: Invoice):
         "paid_amount": str(obj.paid_amount), "outstanding": str(obj.outstanding), "status": obj.status,
     }
 @router.post("/companies")
-def create_company(data: CompanyCreate, db: Session = Depends(get_db)):
+def create_company(data: CompanyCreate, db: Session = Depends(get_db), principal=Depends(require_permission("super_admin:*"))):
     obj = Company(**data.model_dump())
     db.add(obj); db.flush(); audit(db, "create", "company", obj.id, obj.name)
     db.commit(); db.refresh(obj)
     return {"id": obj.id, "code": obj.code, "name": obj.name, "base_currency": obj.base_currency}
 @router.get("/companies")
-def list_companies(db: Session = Depends(get_db)):
-    return [{"id": x.id, "code": x.code, "name": x.name, "base_currency": x.base_currency} for x in db.scalars(select(Company)).all()]
+def list_companies(db: Session = Depends(get_db), principal=Depends(current_principal)):
+    if is_wildcard(principal):
+        companies = db.scalars(select(Company)).all()
+    else:
+        sub = str(principal.get("sub", ""))
+        user = db.get(User, int(sub)) if sub.isdigit() else None
+        companies = _user_accessible_companies(db, user) if user else []
+    return [{"id": x.id, "code": x.code, "name": x.name, "base_currency": x.base_currency} for x in companies]
 @router.post("/accounts")
 def create_account(data: AccountCreate, db: Session = Depends(get_db)):
     obj = Account(**data.model_dump())
@@ -97,6 +104,23 @@ def create_account(data: AccountCreate, db: Session = Depends(get_db)):
 def list_accounts(company_id: int, db: Session = Depends(get_db)):
     q = select(Account).where(Account.company_id == company_id).order_by(Account.code)
     return [{"id": x.id, "code": x.code, "name": x.name, "account_type": x.account_type} for x in db.scalars(q).all()]
+@router.get("/journal-entries")
+def list_journal_entries(company_id: int, db: Session = Depends(get_db),
+                         principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
+    q = (select(JournalEntry).options(selectinload(JournalEntry.lines))
+         .where(JournalEntry.company_id == company_id)
+         .order_by(JournalEntry.posting_date.desc(), JournalEntry.id.desc()))
+    rows = []
+    for x in db.scalars(q).all():
+        rows.append({"id": x.id, "reference": x.reference, "description": x.description, "status": x.status,
+                     "posting_date": x.posting_date, "source_type": x.source_type, "source_id": x.source_id,
+                     "reversal_of_id": x.reversal_of_id,
+                     "total_debit": str(sum((line.debit for line in x.lines), Decimal("0"))),
+                     "total_credit": str(sum((line.credit for line in x.lines), Decimal("0")))})
+    return rows
+
+
 @router.post("/journal-entries")
 def create_journal(data: JournalCreate, db: Session = Depends(get_db)):
     validate_account_ids(db, data.company_id, [line.account_id for line in data.lines])
@@ -172,7 +196,7 @@ def list_warehouses(company_id: int, db: Session = Depends(get_db)):
 
 @router.post("/warehouses")
 def create_warehouse(data: WarehouseCreate, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
-    if int(principal['company_id']) != data.company_id and 'admin:*' not in principal.get('permissions', []):
+    if int(principal['company_id']) != data.company_id and not is_wildcard(principal):
         raise HTTPException(403, "Cross-company access denied")
     existing = db.scalar(select(Warehouse).where(Warehouse.company_id == data.company_id, Warehouse.code == data.code))
     if existing: raise HTTPException(409, f"Warehouse code {data.code} already exists")
@@ -193,7 +217,7 @@ def list_items(company_id: int, q: str = "", db: Session = Depends(get_db)):
 
 @router.post("/items")
 def create_item(data: ItemCreate, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
-    if int(principal['company_id']) != data.company_id and 'admin:*' not in principal.get('permissions', []):
+    if int(principal['company_id']) != data.company_id and not is_wildcard(principal):
         raise HTTPException(403, "Cross-company access denied")
     existing = db.scalar(select(Item).where(Item.company_id == data.company_id, Item.sku == data.sku))
     if existing: raise HTTPException(409, f"Item SKU {data.sku} already exists")
@@ -206,7 +230,7 @@ def create_item(data: ItemCreate, db: Session = Depends(get_db), principal=Depen
 def update_item(item_id: int, data: ItemUpdate, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
     obj = db.get(Item, item_id)
     if not obj: raise HTTPException(404, "Item not found")
-    if int(principal['company_id']) != obj.company_id and 'admin:*' not in principal.get('permissions', []):
+    if int(principal['company_id']) != obj.company_id and not is_wildcard(principal):
         raise HTTPException(403, "Cross-company access denied")
     payload = data.model_dump(exclude_unset=True)
     for k, v in payload.items():
@@ -250,6 +274,18 @@ def list_invoices(company_id: int, invoice_type: str | None = None, status: str 
     if status: q = q.where(Invoice.status == status)
     q = q.order_by(Invoice.due_date, Invoice.number)
     return [invoice_view(x) for x in db.scalars(q).all()]
+@router.get("/payments")
+def list_payments(company_id: int, db: Session = Depends(get_db),
+                  principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
+    q = select(Payment).where(Payment.company_id == company_id).order_by(Payment.payment_date.desc(), Payment.id.desc())
+    return [{"id": x.id, "reference": x.reference, "party_id": x.party_id, "payment_type": x.payment_type,
+             "payment_date": x.payment_date, "amount": str(x.amount), "base_amount": str(x.base_amount),
+             "exchange_rate": str(x.exchange_rate), "unallocated_amount": str(x.unallocated_amount),
+             "bank_account_id": x.bank_account_id, "status": x.status}
+            for x in db.scalars(q).all()]
+
+
 @router.post("/payments")
 def create_payment(data: PaymentCreate, db: Session = Depends(get_db)):
     party = db.get(Party, data.party_id)
@@ -264,10 +300,12 @@ def create_payment(data: PaymentCreate, db: Session = Depends(get_db)):
             "amount": str(obj.amount), "base_amount": str(obj.base_amount),
             "unallocated_amount": str(obj.unallocated_amount), "status": obj.status}
 @router.post("/payments/{payment_id}/allocate")
-def allocate_payment(payment_id: int, data: AllocationCreate, db: Session = Depends(get_db)):
+def allocate_payment(payment_id: int, data: AllocationCreate, db: Session = Depends(get_db),
+                     principal=Depends(require_permission("finance:payment"))):
     payment = db.scalar(select(Payment).options(selectinload(Payment.allocations)).where(Payment.id == payment_id))
-    invoice = db.get(Invoice, data.invoice_id)
     if not payment: raise HTTPException(404, "Payment not found")
+    require_company_access(principal, payment.company_id)
+    invoice = db.get(Invoice, data.invoice_id)
     if not invoice: raise HTTPException(404, "Invoice not found")
     if payment.company_id != invoice.company_id or payment.party_id != invoice.party_id:
         raise HTTPException(409, "Payment and invoice must belong to the same company and party")
@@ -512,6 +550,17 @@ def list_rfqs(company_id: int, status: str | None = None, db: Session = Depends(
              "currency": x.currency, "status": x.status} for x in db.scalars(q.order_by(RequestForQuote.rfq_date.desc())).all()]
 
 
+@router.get("/supplier-quotes")
+def list_supplier_quotes(company_id: int, db: Session = Depends(get_db),
+                         principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
+    q = select(SupplierQuote).where(SupplierQuote.company_id == company_id).order_by(SupplierQuote.quote_date.desc(), SupplierQuote.id.desc())
+    return [{"id": x.id, "rfq_id": x.rfq_id, "supplier_id": x.supplier_id, "number": x.number,
+             "quote_date": x.quote_date, "valid_until": x.valid_until, "promised_date": x.promised_date,
+             "currency": x.currency, "status": x.status, "total_amount": str(x.total_amount)}
+            for x in db.scalars(q).all()]
+
+
 @router.post("/supplier-quotes")
 def create_supplier_quote(data: SupplierQuoteCreate, db: Session = Depends(get_db)):
     from app.domain.sales_rules import validate_validity, validate_delivery_promise
@@ -675,6 +724,16 @@ def get_inventory_balance(db: Session, company_id: int, item_id: int, warehouse_
     return balance
 
 
+@router.get("/inventory/policies")
+def list_inventory_policies(company_id: int, db: Session = Depends(get_db),
+                            principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
+    q = select(InventoryPolicy).where(InventoryPolicy.company_id == company_id).order_by(InventoryPolicy.item_id, InventoryPolicy.warehouse_id)
+    return [{"id": x.id, "item_id": x.item_id, "warehouse_id": x.warehouse_id, "tracking_mode": x.tracking_mode,
+             "reorder_point": str(x.reorder_point), "reorder_quantity": str(x.reorder_quantity), "allow_negative": x.allow_negative}
+            for x in db.scalars(q).all()]
+
+
 @router.post("/inventory/policies")
 def create_inventory_policy(data: InventoryPolicyCreate, db: Session = Depends(get_db)):
     ensure_inventory_entities(db, data.company_id, data.item_id, data.warehouse_id)
@@ -729,6 +788,22 @@ def record_inventory_movement(db: Session, *, company_id: int, item_id: int, war
     return movement, balance
 
 
+@router.get("/inventory/movements")
+def list_inventory_movements(company_id: int, item_id: int | None = None, warehouse_id: int | None = None, db: Session = Depends(get_db),
+                             principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
+    q = select(InventoryMovement).where(InventoryMovement.company_id == company_id)
+    if item_id: q = q.where(InventoryMovement.item_id == item_id)
+    if warehouse_id: q = q.where(InventoryMovement.warehouse_id == warehouse_id)
+    return [{"id": x.id, "movement_date": x.movement_date, "item_id": x.item_id,
+             "warehouse_id": x.warehouse_id, "movement_type": x.movement_type,
+             "quantity": str(x.quantity), "signed_quantity": str(x.signed_quantity),
+             "unit_cost": str(x.unit_cost), "movement_value": str(x.movement_value),
+             "reference_type": x.reference_type, "reference_id": x.reference_id,
+             "lot_number": x.lot_number, "serial_number": x.serial_number}
+            for x in db.scalars(q.order_by(InventoryMovement.movement_date.desc(), InventoryMovement.id.desc())).all()]
+
+
 @router.post("/inventory/movements")
 def create_inventory_movement(data: InventoryMovementCreate, db: Session = Depends(get_db)):
     movement, balance = record_inventory_movement(
@@ -775,6 +850,20 @@ def inventory_ledger(company_id: int, item_id: int | None = None, warehouse_id: 
             for x in db.scalars(q.order_by(InventoryMovement.movement_date, InventoryMovement.id)).all()]
 
 
+@router.get("/inventory/reservations")
+def list_inventory_reservations(company_id: int, db: Session = Depends(get_db),
+                                principal=Depends(require_permission("data:view"))):
+    # Reservations are quantities held on InventoryBalance (no separate table).
+    require_company_access(principal, company_id)
+    q = (select(InventoryBalance)
+         .where(InventoryBalance.company_id == company_id, InventoryBalance.reserved_quantity > 0)
+         .order_by(InventoryBalance.item_id, InventoryBalance.warehouse_id))
+    return [{"id": x.id, "item_id": x.item_id, "warehouse_id": x.warehouse_id,
+             "on_hand_quantity": str(x.on_hand_quantity), "reserved_quantity": str(x.reserved_quantity),
+             "available_quantity": str(x.available_quantity)}
+            for x in db.scalars(q).all()]
+
+
 @router.post("/inventory/reservations")
 def reserve_inventory(data: InventoryReservation, db: Session = Depends(get_db)):
     ensure_inventory_entities(db, data.company_id, data.item_id, data.warehouse_id)
@@ -786,6 +875,17 @@ def reserve_inventory(data: InventoryReservation, db: Session = Depends(get_db))
     db.commit()
     return {"item_id": data.item_id, "warehouse_id": data.warehouse_id,
             "reserved": str(balance.reserved_quantity), "available": str(Decimal(balance.on_hand_quantity)-Decimal(balance.reserved_quantity))}
+
+
+@router.get("/stock-transfers")
+def list_stock_transfers(company_id: int, db: Session = Depends(get_db),
+                         principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
+    q = select(StockTransfer).where(StockTransfer.company_id == company_id).order_by(StockTransfer.transfer_date.desc(), StockTransfer.id.desc())
+    return [{"id": x.id, "number": x.number, "transfer_date": x.transfer_date,
+             "source_warehouse_id": x.source_warehouse_id, "destination_warehouse_id": x.destination_warehouse_id,
+             "status": x.status, "notes": x.notes}
+            for x in db.scalars(q).all()]
 
 
 @router.post("/stock-transfers")
@@ -869,7 +969,7 @@ def link_documents(db: Session, company_id: int, source_type: str, source_id: in
 
 
 def complete_event(event: IntegrationEvent, result_type: str, result_id: int, details: str=""):
-    event.status="completed";event.result_type=result_type;event.result_id=str(result_id);event.details=details;event.completed_at=datetime.utcnow()
+    event.status="completed";event.result_type=result_type;event.result_id=str(result_id);event.details=details;event.completed_at=utcnow()
 
 
 @router.post("/integration/posting-profiles")
@@ -968,7 +1068,7 @@ def integrated_supplier_invoice(order_id: int,data: SupplierInvoiceIntegratedCre
     number=data.number or next_number(db,order.company_id,"ap_invoice")
     invoice=Invoice(company_id=order.company_id,party_id=order.supplier_id,invoice_type="ap",number=number,invoice_date=data.invoice_date,due_date=data.due_date,currency=order.currency,description=f"Purchase order {order.number}",lines=invoice_lines)
     invoice.recalculate();db.add(invoice);db.flush()
-    match=SupplierInvoiceMatch(company_id=order.company_id,purchase_order_id=order.id,invoice_id=invoice.id,status="matched" if matched else "exception",quantity_variance=qty_var,price_variance=price_var,details="three-way match",matched_at=datetime.utcnow() if matched else None);db.add(match);db.flush()
+    match=SupplierInvoiceMatch(company_id=order.company_id,purchase_order_id=order.id,invoice_id=invoice.id,status="matched" if matched else "exception",quantity_variance=qty_var,price_variance=price_var,details="three-way match",matched_at=utcnow() if matched else None);db.add(match);db.flush()
     journal_id=None
     if matched:
         profile=db.scalar(select(PostingProfile).where(PostingProfile.company_id==order.company_id,PostingProfile.profile_type=="procurement"))
@@ -1251,9 +1351,9 @@ def create_opportunity(company_id: int, title: str, amount: Decimal = Decimal("0
 
 @router.get("/pipeline-stages")
 def list_pipeline_stages(company_id: int = Query(...), db: Session = Depends(get_db),
-                         principal=Depends(require_permission("sales:write"))):
+                         principal=Depends(require_permission("data:view"))):
     require_company_access(principal, company_id)
-    return db.scalars(select(PipelineStage).where(PipelineStage.company_id == company_id).order_by(PipelineStage.sort_order.desc())).all()
+    return db.scalars(select(PipelineStage).where(PipelineStage.company_id == company_id).order_by(PipelineStage.sort_order, PipelineStage.id)).all()
 
 
 @router.post("/pipeline-stages")
@@ -1273,6 +1373,15 @@ def create_task(company_id: int, title: str, description: str = "", lead_id: int
                 status: str = "open", assigned_to: str = "system",
                 completed_at: datetime | None = None, db: Session = Depends(get_db),
                 principal=Depends(require_permission("data:write"))):
+    require_company_access(principal, company_id)
+    if lead_id is not None:
+        lead = db.get(Lead, lead_id)
+        if not lead or lead.company_id != company_id:
+            raise HTTPException(404, "Lead not found for company")
+    if opportunity_id is not None:
+        opportunity = db.get(Opportunity, opportunity_id)
+        if not opportunity or opportunity.company_id != company_id:
+            raise HTTPException(404, "Opportunity not found for company")
     t = Task(company_id=company_id, lead_id=lead_id, opportunity_id=opportunity_id, title=title,
               description=description, due_date=due_date, estimated_hours=estimated_hours,
               status=status, assigned_to=assigned_to, completed_at=completed_at)
@@ -1280,10 +1389,20 @@ def create_task(company_id: int, title: str, description: str = "", lead_id: int
     return t
 
 
+@router.get("/tasks")
+def list_tasks(company_id: int = Query(...), status: str | None = None, db: Session = Depends(get_db),
+               principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
+    q = select(Task).where(Task.company_id == company_id)
+    if status:
+        q = q.where(Task.status == status)
+    return db.scalars(q.order_by(Task.due_date, Task.id)).all()
+
+
 @router.post("/auth/login")
 def login(data:LoginRequest,db:Session=Depends(get_db)):
     user=db.scalar(select(User).where(User.company_id==data.company_id,User.username==data.username))
-    now=datetime.utcnow()
+    now=utcnow()
     if not user or not user.active or (user.locked_until and user.locked_until>now) or not verify_password(data.password,user.password_hash):
         if user:
             user.failed_login_count+=1
@@ -1339,7 +1458,7 @@ def verify_mfa(company_id: int | None = None, code: str = Query(...), db: Sessio
     if not verify_totp(user.mfa_secret, code):
         raise HTTPException(401, "Invalid TOTP code")
     user.mfa_enabled = True
-    user.failed_login_count = 0; user.locked_until = None; user.last_login_at = datetime.utcnow()
+    user.failed_login_count = 0; user.locked_until = None; user.last_login_at = utcnow()
     db.add(SecurityEvent(company_id=user.company_id, event_type="mfa_verify", username=user.username,
                          outcome="success", details="MFA verified"))
     db.commit(); db.refresh(user)
@@ -1353,27 +1472,47 @@ def reset_mfa(company_id: int | None = None, refresh_token: str | None = None, d
     user = _mfa_user(db, principal, company_id)
     if refresh_token:
         session = db.scalar(select(AuthSession).where(AuthSession.refresh_token_hash == hash_refresh_token(refresh_token)))
-        if not session or session.user_id != user.id or session.revoked_at or session.expires_at <= datetime.utcnow():
+        if not session or session.user_id != user.id or session.revoked_at or session.expires_at <= utcnow():
             raise HTTPException(401, "Refresh token unavailable")
     user.mfa_secret = None; user.mfa_enabled = False
     for session in db.scalars(select(AuthSession).where(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None))).all():
-        session.revoked_at = datetime.utcnow()
+        session.revoked_at = utcnow()
     db.add(SecurityEvent(company_id=user.company_id, event_type="mfa_reset", username=user.username,
                          outcome="success", details="MFA disabled"))
     db.commit(); db.refresh(user)
     return {"message": "MFA reset"}
 
+@router.get("/admin/users")
+def list_users(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("admin:users"))):
+    require_company_access(principal, company_id)
+    q = select(User).where(User.company_id == company_id).order_by(User.username)
+    return [{"id": x.id, "username": x.username, "display_name": x.display_name, "active": x.active, "company_id": x.company_id}
+            for x in db.scalars(q).all()]
+
+
 @router.post("/admin/users")
 def create_user(data:UserCreate,db:Session=Depends(get_db),principal=Depends(require_permission("admin:users"))):
-    if int(principal['company_id'])!=data.company_id:raise HTTPException(403,"Cross-company administration denied")
+    require_company_access(principal, data.company_id)
     obj=User(company_id=data.company_id,username=data.username.strip().lower(),display_name=data.display_name,password_hash=hash_password(data.password),must_change_password=True)
     db.add(obj);db.flush();db.add(SecurityEvent(company_id=data.company_id,event_type="user_create",username=obj.username,outcome="success",details=f"actor={principal['sub']}"));db.commit();db.refresh(obj)
     return {"id":obj.id,"username":obj.username,"display_name":obj.display_name,"active":obj.active}
 
 
+@router.get("/admin/roles")
+def list_roles(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("admin:roles"))):
+    require_company_access(principal, company_id)
+    roles = db.scalars(select(Role).where(Role.company_id == company_id).order_by(Role.code)).all()
+    rows = []
+    for role in roles:
+        permissions = db.scalars(select(RolePermission.permission).where(RolePermission.role_id == role.id)).all()
+        rows.append({"id": role.id, "code": role.code, "name": role.name, "company_id": role.company_id,
+                     "permissions": permissions})
+    return rows
+
+
 @router.post("/admin/roles")
 def create_role(data:RoleCreate,db:Session=Depends(get_db),principal=Depends(require_permission("admin:roles"))):
-    if int(principal['company_id'])!=data.company_id:raise HTTPException(403,"Cross-company administration denied")
+    require_company_access(principal, data.company_id)
     obj=Role(company_id=data.company_id,code=data.code.strip().lower(),name=data.name);db.add(obj);db.flush()
     obj_permissions=normalize_permissions(data.permissions)
     try: validate_role_permissions(obj_permissions)
@@ -1394,7 +1533,7 @@ def assign_user_role(user_id:int,data:UserRoleAssignment,db:Session=Depends(get_
 
 @router.post("/auth/refresh")
 def refresh_access(data:RefreshRequest,db:Session=Depends(get_db)):
-    now=datetime.utcnow()
+    now=utcnow()
     session=db.scalar(select(AuthSession).where(AuthSession.refresh_token_hash==hash_refresh_token(data.refresh_token)))
     if not session or session.revoked_at or session.expires_at<=now:raise HTTPException(401,"Refresh session unavailable")
     user=db.get(User,session.user_id)
@@ -1516,14 +1655,14 @@ def switch_company(data: SwitchCompanyRequest, request: Request, db: Session = D
     permissions = permissions_for_user(db, target_user.id)
     token_out = create_access_token(str(target_user.id), target.id, permissions, settings.secret_key, settings.access_token_minutes * 60)
     refresh = create_refresh_token(); refresh_payload = decode_access_token(token_out, settings.secret_key)
-    db.add(AuthSession(user_id=target_user.id, token_id=refresh_payload["jti"], refresh_token_hash=hash_refresh_token(refresh), expires_at=datetime.utcnow() + timedelta(days=settings.refresh_token_days))); db.commit()
+    db.add(AuthSession(user_id=target_user.id, token_id=refresh_payload["jti"], refresh_token_hash=hash_refresh_token(refresh), expires_at=utcnow() + timedelta(days=settings.refresh_token_days))); db.commit()
     return {"access_token": token_out, "refresh_token": refresh, "token_type": "bearer", "expires_in": settings.access_token_minutes * 60, "permissions": permissions, "company_id": target.id, "company_name": target.name, "must_change_password": target_user.must_change_password}
 
 @router.post("/auth/logout")
 def logout(data: LogoutRequest, db: Session = Depends(get_db)):
     session = db.scalar(select(AuthSession).where(AuthSession.refresh_token_hash == hash_refresh_token(data.refresh_token)))
     if session and not session.revoked_at:
-        session.revoked_at = datetime.utcnow(); db.commit()
+        session.revoked_at = utcnow(); db.commit()
     return {"revoked": bool(session)}
 
 @router.get("/dsr/export")
@@ -1544,7 +1683,7 @@ def dsr_delete(company_id: int, username: str, db: Session = Depends(get_db), pr
     if not user: raise HTTPException(404, "User not found")
     if user.username == "admin": raise HTTPException(409, "Cannot dsr-delete the system admin")
     user.active = False
-    user.locked_until = datetime.utcnow() + timedelta(days=36500)
+    user.locked_until = utcnow() + timedelta(days=36500)
     db.add(SecurityEvent(company_id=company_id, event_type="dsr_delete", username=username, outcome="success", details="user disabled and locked"))
     db.commit()
     return {"deleted": True, "username": username}
@@ -1590,13 +1729,13 @@ def bulk_import(company_id: int, entity: str, csv_text: str = Body(...), db: Ses
     return {"entity": entity, "imported": imported, "skipped": skipped, "total_rows": len(reader)}
 
 @router.get("/admin/smtp-settings")
-def get_smtp_settings(db: Session = Depends(get_db), principal=Depends(require_permission("admin:smtp"))):
+def get_smtp_settings(db: Session = Depends(get_db), principal=Depends(require_permission("super_admin:*"))):
     obj = db.scalar(select(SmtpSetting))
     if not obj: return {"configured": False}
     return {"configured": True, "host": obj.host, "port": obj.port, "username": obj.username, "from_address": obj.from_address, "use_tls": obj.use_tls, "active": obj.active, "updated_at": obj.updated_at}
 
 @router.put("/admin/smtp-settings")
-def update_smtp_settings(data: SmtpSettingCreate, db: Session = Depends(get_db), principal=Depends(require_permission("admin:smtp"))):
+def update_smtp_settings(data: SmtpSettingCreate, db: Session = Depends(get_db), principal=Depends(require_permission("super_admin:*"))):
     obj = db.scalar(select(SmtpSetting))
     payload = data.model_dump()
     if obj and not payload.get("password"):
@@ -1611,13 +1750,13 @@ def update_smtp_settings(data: SmtpSettingCreate, db: Session = Depends(get_db),
     return {"configured": True, "host": obj.host, "port": obj.port, "username": obj.username, "from_address": obj.from_address, "use_tls": obj.use_tls, "active": obj.active}
 
 @router.get("/admin/sso-settings")
-def get_sso_settings(db: Session = Depends(get_db), principal=Depends(require_permission("admin:smtp"))):
+def get_sso_settings(db: Session = Depends(get_db), principal=Depends(require_permission("super_admin:*"))):
     obj = db.scalar(select(SsoSetting))
     if not obj: return {"configured": False}
     return {"configured": True, "issuer": obj.issuer, "client_id": obj.client_id, "redirect_uri": obj.redirect_uri, "scopes": obj.scopes, "company_id": obj.company_id, "active": obj.active, "updated_at": obj.updated_at}
 
 @router.put("/admin/sso-settings")
-def update_sso_settings(data: SsoSettingCreate, db: Session = Depends(get_db), principal=Depends(require_permission("admin:smtp"))):
+def update_sso_settings(data: SsoSettingCreate, db: Session = Depends(get_db), principal=Depends(require_permission("super_admin:*"))):
     obj = db.scalar(select(SsoSetting))
     payload = data.model_dump()
     if obj and not payload.get("client_secret"):
@@ -1669,7 +1808,7 @@ def sso_callback(code: str, state: str = Query(...), db: Session = Depends(get_d
     access = create_access_token(str(user.id), user.company_id, permissions, settings.secret_key, settings.access_token_minutes * 60)
     refresh = create_refresh_token()
     payload = decode_access_token(access, settings.secret_key)
-    db.add(AuthSession(user_id=user.id, token_id=payload["jti"], refresh_token_hash=hash_refresh_token(refresh), expires_at=datetime.utcnow() + timedelta(days=settings.refresh_token_days)))
+    db.add(AuthSession(user_id=user.id, token_id=payload["jti"], refresh_token_hash=hash_refresh_token(refresh), expires_at=utcnow() + timedelta(days=settings.refresh_token_days)))
     db.commit()
     return {"access_token": access, "refresh_token": refresh, "token_type": "bearer", "expires_in": settings.access_token_minutes * 60, "permissions": permissions, "must_change_password": user.must_change_password}
 
@@ -1700,6 +1839,18 @@ def search_endpoint(company_id: int, q: str = "", limit: int = 20, db: Session =
     return global_search(db, company_id, q, limit)
 
 
+@router.get("/approvals")
+def list_approvals(company_id: int, status: str | None = None, db: Session = Depends(get_db),
+                   principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
+    q = select(ApprovalRecord).where(ApprovalRecord.company_id == company_id)
+    if status: q = q.where(ApprovalRecord.status == status)
+    return [{"id": x.id, "entity_type": x.entity_type, "entity_id": x.entity_id, "action": x.action,
+             "status": x.status, "requested_by": x.requested_by, "approved_by": x.approved_by,
+             "reason": x.reason, "version": x.version, "decided_at": x.decided_at}
+            for x in db.scalars(q.order_by(ApprovalRecord.id.desc())).all()]
+
+
 @router.post("/approvals")
 def request_approval(data:ApprovalCreate,db:Session=Depends(get_db),principal=Depends(require_permission("data:write"))):
     if int(principal['company_id'])!=data.company_id:raise HTTPException(403,"Cross-company approval denied")
@@ -1716,7 +1867,7 @@ def approve_action(approval_id:int,data:ApprovalDecision,db:Session=Depends(get_
     try:
         require_distinct_actor(obj.requested_by,str(principal['sub']),obj.action);obj.version=require_version(data.expected_version,obj.version)
     except (PermissionError,ValueError) as exc:raise HTTPException(409,str(exc))
-    obj.status="approved";obj.approved_by=str(principal['sub']);obj.reason=data.reason;obj.decided_at=datetime.utcnow();db.commit()
+    obj.status="approved";obj.approved_by=str(principal['sub']);obj.reason=data.reason;obj.decided_at=utcnow();db.commit()
     return {"id":obj.id,"status":obj.status,"version":obj.version,"approved_by":obj.approved_by}
 
 
@@ -2245,7 +2396,7 @@ def schedule_saved_report(report_id: int, schedule_cron: str = Query(min_length=
 # --- Phase 5: tenant provisioning ---
 @router.post("/admin/tenants")
 @router.post("/tenant/provision")
-def provision_tenant(data: TenantCreate, db: Session = Depends(get_db), principal=Depends(require_permission("admin:tenants"))):
+def provision_tenant(data: TenantCreate, db: Session = Depends(get_db), principal=Depends(require_permission("super_admin:*"))):
     slug = data.slug.strip().lower()
     code = slug.upper()[:20]
     if db.scalar(select(Tenant).where(Tenant.slug == slug)) or db.scalar(select(Company).where(Company.code == code)):

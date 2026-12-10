@@ -13,7 +13,8 @@ PeaOps is an Apache-2.0, GitHub-ready, on-prem/server-first ERP foundation for s
 - Phase 1 finance core: subledger-to-GL sync, bank reconciliation workbench, budgets/variance, cash flow, multi-currency and FX revaluation, fixed-asset GL lifecycle, credit/debit notes and reversible journals.
 - PeaWork-HRMS bridge: API pull and offline JSON dump import of finalized payroll accounting exports into replay-safe, source-linked GL journals; HR remains the system of record.
 - PeaWork expense-claim bridge: terminal reimbursed claims post category-mapped expense and clearing journals with the same replay, tenant and period controls.
-- 159 automated backend tests plus frontend type-check and production build coverage.
+- 2026-12-10 hardening sprint (Phase 2A): cross-tenant `admin:*` bypass closed, platform-only SMTP/SSO/provisioning, PeaWork SSRF/env hardening, missing list endpoints (incl. approvals queue), clean-install first-company bootstrap, production API docs disabled. See `docs/audit/AUDIT_2026-12-10.md`.
+- 170 automated backend tests plus frontend type-check and production build coverage.
 
 ## v0.8.2 highlights
 
@@ -26,7 +27,7 @@ PeaOps is an Apache-2.0, GitHub-ready, on-prem/server-first ERP foundation for s
 
 Finance, Sales, Procurement, Inventory, Integration, Insight, production server deployment, migrations, backup/restore, authentication/RBAC, GitHub governance, 15+ role guides, user stories and traceability remain included.
 
-> **Classification:** controlled-pilot candidate, not Core GA. MFA/SSO, full domain authorization review, concurrency/load tests and browser/API E2E remain blockers.
+> **Classification:** controlled-pilot candidate, not Core GA. Live container/Playwright/k6/restore-drill evidence, legacy-route authorization uniformity, and India-compliance depth (GST IRN/GSTR/e-way/TDS) remain the blockers — see `docs/audit/AUDIT_2026-12-10.md` §3–§4.
 
 Start with `docs/USER_GUIDE.md`, `docs/operations/PRODUCTION_READINESS_CHECKLIST.md`, `docs/operations/PILOT_OPERATIONS_GUIDE.md`, and `docs/RELEASE_NOTES_v0.8.2.md`.
 
@@ -36,13 +37,13 @@ Licensed under Apache License 2.0.
 
 ```bash
 # Linux (Ubuntu 22.04/24.04)
-sudo SITE_DOMAIN=erp.example.com SEED_DEMO=true deployment/server/install.sh
+sudo SITE_DOMAIN=erp.example.com deployment/server/install.sh
 
 # Windows Server / Windows 10-11 (elevated PowerShell)
-powershell -ExecutionPolicy Bypass -File deployment\server\install.ps1 -SiteDomain erp.example.com -SeedDemo
+powershell -ExecutionPolicy Bypass -File deployment\server\install.ps1 -SiteDomain erp.example.com
 ```
 
-Both installers write `deployment/server/.env.production` (legacy `.env` files are migrated) and generate a strong superadmin password, printed once and stored there. Omit `SEED_DEMO=true` / `-SeedDemo` for a clean production install — demo credentials must never be enabled on a public server. With the demo seed enabled, sign in with company `1` / `admin` / `Admin@123456` and change the password immediately.
+Both installers write `deployment/server/.env.production` (legacy `.env` files are migrated) and generate a strong superadmin password, printed once and stored there. A clean install bootstraps the first company plus that superadmin (password change forced on first login) — no demo data is created. Only for local evaluation, add `SEED_DEMO=true` / `-SeedDemo` to also seed the demo holding company; demo credentials (`admin` / `Admin@123456`, company `1`) must never be enabled on a public server and must be changed immediately if used.
 Verify with `curl -k https://localhost/api/v1/health/ready`. Upgrade safely with `deployment/server/scripts/upgrade.sh`.
 
 ## Hidden desktop launcher (Windows & Linux)

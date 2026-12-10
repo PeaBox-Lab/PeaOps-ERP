@@ -124,11 +124,15 @@ echo "Health endpoint returned $code"
 if [ "$SEED_DEMO" = "true" ]; then
   echo "==> [7/8] Seed demo company + admin"
   compose cp "$SERVER_DIR/scripts/seed_pilot_demo.py" api:/tmp/seed_pilot_demo.py
-  compose exec -T -e PYTHONPATH=/app api python /tmp/seed_pilot_demo.py
+  compose exec -T -e PYTHONPATH=/app -e PEAOPS_SUPERADMIN_USERNAME="$SUPERADMIN_USERNAME" -e PEAOPS_SUPERADMIN_PASSWORD="$PEAOPS_SUPERADMIN_PASSWORD" api python /tmp/seed_pilot_demo.py
+else
+  echo "==> [7/8] Bootstrap first company + superadmin"
+  compose cp "$SERVER_DIR/scripts/bootstrap_first_admin.py" api:/tmp/bootstrap_first_admin.py
+  compose exec -T -e PYTHONPATH=/app -e PEAOPS_SUPERADMIN_USERNAME="$SUPERADMIN_USERNAME" -e PEAOPS_SUPERADMIN_PASSWORD="$PEAOPS_SUPERADMIN_PASSWORD" api python /tmp/bootstrap_first_admin.py
 fi
 
 echo "==> [8/8] Done"
 echo "PeaOps is up at https://$SITE_DOMAIN/"
 echo "Verify: curl -k https://localhost:${HTTPS_PORT}/api/v1/health/ready"
 echo "Logs:   docker compose --env-file $ENV_FILE -f docker-compose.production.yml logs -f"
-echo "Reset password: docker compose --env-file $ENV_FILE -f docker-compose.production.yml exec api python scripts_bootstrap_admin.py"
+echo "The superadmin account was bootstrapped above; sign in and change its password on first login."

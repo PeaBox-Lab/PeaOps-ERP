@@ -102,7 +102,7 @@ with SessionLocal() as db:
                         sa_role = Role(company_id=c.id, code="super_admin", name="Super Administrator", system_role=True)
                         db.add(sa_role); db.flush()
                         db.add(RolePermission(role_id=sa_role.id, permission="super_admin:*"))
-                    sa_user = User(company_id=c.id, username=SUPERADMIN_USERNAME, display_name="Super Administrator", password_hash=hash_password(SUPERADMIN_PASSWORD), must_change_password=False)
+                    sa_user = User(company_id=c.id, username=SUPERADMIN_USERNAME, display_name="Super Administrator", password_hash=hash_password(SUPERADMIN_PASSWORD), must_change_password=True)
                     db.add(sa_user); db.flush()
                     db.add(UserRole(user_id=sa_user.id, role_id=sa_role.id))
                 # ensure membership for switching

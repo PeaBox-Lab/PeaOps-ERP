@@ -112,9 +112,17 @@ if ($SeedDemo) {
   Write-Host "==> Seeding demo company + admin"
   docker compose --env-file .env.production -f docker-compose.production.yml cp scripts/seed_pilot_demo.py api:/tmp/seed_pilot_demo.py
   docker compose --env-file .env.production -f docker-compose.production.yml exec -T -e PYTHONPATH=/app -e PEAOPS_SUPERADMIN_USERNAME="$env:PEAOPS_SUPERADMIN_USERNAME" -e PEAOPS_SUPERADMIN_PASSWORD="$env:PEAOPS_SUPERADMIN_PASSWORD" api python /tmp/seed_pilot_demo.py
+} else {
+  Write-Host "==> Bootstrapping first company + superadmin"
+  docker compose --env-file .env.production -f docker-compose.production.yml cp scripts/bootstrap_first_admin.py api:/tmp/bootstrap_first_admin.py
+  docker compose --env-file .env.production -f docker-compose.production.yml exec -T -e PYTHONPATH=/app -e PEAOPS_SUPERADMIN_USERNAME="$env:PEAOPS_SUPERADMIN_USERNAME" -e PEAOPS_SUPERADMIN_PASSWORD="$env:PEAOPS_SUPERADMIN_PASSWORD" api python /tmp/bootstrap_first_admin.py
 }
 
 Write-Host ""
-Write-Host "PeaOps is up at http://${SiteDomain}:${httpPort}/ (HTTPS on ${httpsPort})  (demo seed: company 1 / admin / Admin@123456 - change it!)"
+if ($SeedDemo) {
+  Write-Host "PeaOps is up at http://${SiteDomain}:${httpPort}/ (HTTPS on ${httpsPort})  (demo seed: company 1 / admin / Admin@123456 - change it!)"
+} else {
+  Write-Host "PeaOps is up at http://${SiteDomain}:${httpPort}/ (HTTPS on ${httpsPort})  (first company + superadmin bootstrapped - change the superadmin password on first login)"
+}
 Write-Host "Verify: curl -k https://localhost:${httpsPort}/api/v1/health/ready"
 Write-Host "Logs:   docker compose --env-file .env.production -f docker-compose.production.yml logs -f"

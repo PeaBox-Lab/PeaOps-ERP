@@ -17,7 +17,11 @@ if runtime_errors:
     raise RuntimeError("; ".join(runtime_errors))
 if settings.auto_create_schema:
     Base.metadata.create_all(bind=engine)
-app = FastAPI(title="PeaOps ERP API", version="0.8.2")
+_production_like = settings.environment.lower() in {"production", "staging"}
+app = FastAPI(title="PeaOps ERP API", version="0.8.2",
+              docs_url=None if _production_like else "/docs",
+              redoc_url=None if _production_like else "/redoc",
+              openapi_url=None if _production_like else "/openapi.json")
 
 @app.on_event("startup")
 def startup_self_check():
