@@ -118,7 +118,9 @@ def create_department(data: DepartmentCreate, db: Session = Depends(get_db), pri
         if not parent or parent.company_id != data.company_id:
             raise HTTPException(404, "Parent department not found for company")
     obj = Department(**data.model_dump())
-    db.add(obj); db.flush(); _commit(db); db.refresh(obj)
+    db.add(obj); db.flush()
+    _audit_hr(db, principal, "create", "hr_departments", obj.id, company_id=data.company_id)
+    _commit(db); db.refresh(obj)
     return _dict(obj, DEPARTMENT_FIELDS)
 
 
@@ -131,6 +133,7 @@ def update_department(department_id: int, data: EntityPatch, db: Session = Depen
         parent = db.get(Department, updates["parent_department_id"])
         if not parent or parent.company_id != obj.company_id or parent.id == obj.id:
             raise HTTPException(404, "Parent department not found for company")
+    _audit_hr(db, principal, "update", "hr_departments", obj.id, company_id=obj.company_id)
     _commit(db); db.refresh(obj)
     return _dict(obj, DEPARTMENT_FIELDS)
 
@@ -152,7 +155,9 @@ def list_designations(company_id: int, db: Session = Depends(get_db), principal=
 def create_designation(data: DesignationCreate, db: Session = Depends(get_db), principal=Depends(require_permission("hr:write"))):
     require_company_access(principal, data.company_id)
     obj = Designation(**data.model_dump())
-    db.add(obj); db.flush(); _commit(db); db.refresh(obj)
+    db.add(obj); db.flush()
+    _audit_hr(db, principal, "create", "hr_designations", obj.id, company_id=data.company_id)
+    _commit(db); db.refresh(obj)
     return _dict(obj, DESIGNATION_FIELDS)
 
 
@@ -161,6 +166,7 @@ def update_designation(designation_id: int, data: EntityPatch, db: Session = Dep
                        principal=Depends(require_permission("hr:write"))):
     obj = entity_for_company(db, Designation, designation_id, principal, "Designation")
     _patch(obj, data, {"code", "name", "level", "active"})
+    _audit_hr(db, principal, "update", "hr_designations", obj.id, company_id=obj.company_id)
     _commit(db); db.refresh(obj)
     return _dict(obj, DESIGNATION_FIELDS)
 
@@ -195,7 +201,9 @@ def create_employee(data: EmployeeCreate, db: Session = Depends(get_db), princip
         if not designation or designation.company_id != data.company_id:
             raise HTTPException(404, "Designation not found for company")
     obj = Employee(**data.model_dump())
-    db.add(obj); db.flush(); _commit(db); db.refresh(obj)
+    db.add(obj); db.flush()
+    _audit_hr(db, principal, "create", "hr_employees", obj.id, company_id=data.company_id)
+    _commit(db); db.refresh(obj)
     return _dict(obj, EMPLOYEE_FIELDS)
 
 
@@ -210,6 +218,7 @@ def update_employee(employee_id: int, data: EmployeeUpdate, db: Session = Depend
             if not related or related.company_id != obj.company_id:
                 raise HTTPException(404, f"{key} not found for company")
         setattr(obj, key, value)
+    _audit_hr(db, principal, "update", "hr_employees", obj.id, company_id=obj.company_id)
     _commit(db); db.refresh(obj)
     return _dict(obj, EMPLOYEE_FIELDS)
 
@@ -244,10 +253,13 @@ def mark_attendance(data: AttendanceCreate, db: Session = Depends(get_db), princ
     if existing:
         for key, value in data.model_dump(exclude={"company_id"}).items():
             setattr(existing, key, value)
+        _audit_hr(db, principal, "update", "hr_attendance", existing.id, company_id=data.company_id)
         _commit(db); db.refresh(existing)
         return _dict(existing, ATTENDANCE_FIELDS)
     obj = Attendance(**data.model_dump())
-    db.add(obj); db.flush(); _commit(db); db.refresh(obj)
+    db.add(obj); db.flush()
+    _audit_hr(db, principal, "create", "hr_attendance", obj.id, company_id=data.company_id)
+    _commit(db); db.refresh(obj)
     return _dict(obj, ATTENDANCE_FIELDS)
 
 
@@ -256,6 +268,7 @@ def update_attendance(attendance_id: int, data: EntityPatch, db: Session = Depen
                       principal=Depends(require_permission("hr:write"))):
     obj = entity_for_company(db, Attendance, attendance_id, principal, "Attendance")
     _patch(obj, data, {"status", "hours", "check_in", "check_out", "notes"})
+    _audit_hr(db, principal, "update", "hr_attendance", obj.id, company_id=obj.company_id)
     _commit(db); db.refresh(obj)
     return _dict(obj, ATTENDANCE_FIELDS)
 
@@ -281,7 +294,9 @@ def create_leave_balance(data: LeaveBalanceCreate, db: Session = Depends(get_db)
     payload = data.model_dump()
     payload["balance"] = data.opening_balance
     obj = LeaveBalance(**payload)
-    db.add(obj); db.flush(); _commit(db); db.refresh(obj)
+    db.add(obj); db.flush()
+    _audit_hr(db, principal, "create", "hr_leave_balances", obj.id, company_id=data.company_id)
+    _commit(db); db.refresh(obj)
     return _dict(obj, LEAVE_BALANCE_FIELDS)
 
 
@@ -290,6 +305,7 @@ def update_leave_balance(balance_id: int, data: EntityPatch, db: Session = Depen
                          principal=Depends(require_permission("hr:write"))):
     obj = entity_for_company(db, LeaveBalance, balance_id, principal, "Leave balance")
     _patch(obj, data, {"opening_balance", "used", "balance"})
+    _audit_hr(db, principal, "update", "hr_leave_balances", obj.id, company_id=obj.company_id)
     _commit(db); db.refresh(obj)
     return _dict(obj, LEAVE_BALANCE_FIELDS)
 
@@ -318,7 +334,9 @@ def apply_leave(data: LeaveRequestCreate, db: Session = Depends(get_db), princip
     if data.to_date < data.from_date:
         raise HTTPException(400, "to_date cannot be before from_date")
     obj = LeaveRequest(**data.model_dump(), status="pending")
-    db.add(obj); db.flush(); _commit(db); db.refresh(obj)
+    db.add(obj); db.flush()
+    _audit_hr(db, principal, "create", "hr_leave_requests", obj.id, company_id=data.company_id)
+    _commit(db); db.refresh(obj)
     return _dict(obj, LEAVE_REQUEST_FIELDS)
 
 
@@ -357,7 +375,7 @@ def approve_leave(request_id: int, data: LeaveDecision, db: Session = Depends(ge
         obj.status = "rejected"
     obj.approved_by = str(principal["sub"])
     obj.decided_at = utcnow()
-    _audit_hr(db, principal, "approve" if data.approved else "reject", "leave_requests", obj.id, company_id=obj.company_id)
+    _audit_hr(db, principal, "approve" if data.approved else "reject", "hr_leave_requests", obj.id, company_id=obj.company_id)
     _commit(db); db.refresh(obj)
     return _dict(obj, LEAVE_REQUEST_FIELDS)
 
@@ -379,10 +397,13 @@ def create_salary_structure(data: SalaryStructureCreate, db: Session = Depends(g
     if existing:
         for key, value in data.model_dump().items():
             setattr(existing, key, value)
+        _audit_hr(db, principal, "update", "hr_salary_structures", existing.id, company_id=data.company_id)
         _commit(db); db.refresh(existing)
         return _dict(existing, SALARY_FIELDS)
     obj = SalaryStructure(**data.model_dump())
-    db.add(obj); db.flush(); _commit(db); db.refresh(obj)
+    db.add(obj); db.flush()
+    _audit_hr(db, principal, "create", "hr_salary_structures", obj.id, company_id=data.company_id)
+    _commit(db); db.refresh(obj)
     return _dict(obj, SALARY_FIELDS)
 
 
@@ -393,6 +414,7 @@ def update_salary_structure(structure_id: int, data: EntityPatch, db: Session = 
     _patch(obj, data, {"effective_from", "basic", "hra", "conveyance", "special_allowance",
                        "other_allowances", "pf_applicable", "esi_applicable", "professional_tax",
                        "income_tax", "active"})
+    _audit_hr(db, principal, "update", "hr_salary_structures", obj.id, company_id=obj.company_id)
     _commit(db); db.refresh(obj)
     return _dict(obj, SALARY_FIELDS)
 
@@ -451,7 +473,7 @@ def generate_payroll(data: PayrollRunCreate, db: Session = Depends(get_db), prin
     run.total_gross = totals["gross"]
     run.total_deductions = totals["deductions"]
     run.total_net = totals["net"]
-    _audit_hr(db, principal, "generate", "payroll_run", run.id, f"employees={count}", company_id=data.company_id)
+    _audit_hr(db, principal, "generate", "hr_payroll_runs", run.id, f"employees={count}", company_id=data.company_id)
     _commit(db); db.refresh(run)
     return _dict(run, ("id", "company_id", "period_start", "period_end", "period_label", "status",
                        "employee_count", "total_gross", "total_deductions", "total_net"))
@@ -505,6 +527,7 @@ def delete_payroll_run(run_id: int, db: Session = Depends(get_db),
     for slip in db.scalars(select(Payslip).where(Payslip.payroll_run_id == run.id)).all():
         db.delete(slip)
     db.delete(run)
+    _audit_hr(db, principal, "delete", "hr_payroll_runs", run.id, company_id=run.company_id)
     _commit(db)
     return {"deleted": True, "id": run_id}
 
@@ -526,7 +549,9 @@ def create_expense_claim(data: ExpenseClaimCreate, db: Session = Depends(get_db)
     require_company_access(principal, data.company_id)
     _employee_for_company(db, data.company_id, data.employee_id)
     obj = ExpenseClaim(**data.model_dump(), status="pending")
-    db.add(obj); db.flush(); _commit(db); db.refresh(obj)
+    db.add(obj); db.flush()
+    _audit_hr(db, principal, "create", "hr_expense_claims", obj.id, company_id=data.company_id)
+    _commit(db); db.refresh(obj)
     return _dict(obj, CLAIM_FIELDS)
 
 
@@ -537,6 +562,7 @@ def update_expense_claim(claim_id: int, data: EntityPatch, db: Session = Depends
     if obj.status != "pending":
         raise HTTPException(409, "Only pending expense claims can be edited")
     _patch(obj, data, {"claim_date", "category", "amount", "description"})
+    _audit_hr(db, principal, "update", "hr_expense_claims", obj.id, company_id=obj.company_id)
     _commit(db); db.refresh(obj)
     return _dict(obj, CLAIM_FIELDS)
 
@@ -559,7 +585,7 @@ def approve_expense_claim(claim_id: int, data: ExpenseClaimDecision, db: Session
     obj.status = "approved" if data.approved else "rejected"
     obj.approved_by = str(principal["sub"])
     obj.approved_at = utcnow()
-    _audit_hr(db, principal, "approve" if data.approved else "reject", "expense_claims", obj.id, company_id=obj.company_id)
+    _audit_hr(db, principal, "approve" if data.approved else "reject", "hr_expense_claims", obj.id, company_id=obj.company_id)
     _commit(db); db.refresh(obj)
     return _dict(obj, CLAIM_FIELDS)
 
@@ -603,7 +629,9 @@ def create_time_entry(project_id: int, data: ProjectTimeEntryCreate, db: Session
     amount = Decimal(data.hours) * Decimal(data.hourly_rate)
     cost = Decimal(data.hours) * Decimal(data.hourly_cost)
     obj = ProjectTimeEntry(**payload, amount=amount, cost=cost, status="recorded")
-    db.add(obj); db.flush(); _commit(db); db.refresh(obj)
+    db.add(obj); db.flush()
+    _audit_hr(db, principal, "create", "project_time_entries", obj.id, company_id=data.company_id)
+    _commit(db); db.refresh(obj)
     return _dict(obj, TIME_FIELDS)
 
 
@@ -622,6 +650,7 @@ def update_time_entry(project_id: int, entry_id: int, data: EntityPatch, db: Ses
         setattr(obj, key, value)
     obj.amount = Decimal(obj.hours) * Decimal(obj.hourly_rate)
     obj.cost = Decimal(obj.hours) * Decimal(obj.hourly_cost)
+    _audit_hr(db, principal, "update", "project_time_entries", obj.id, company_id=obj.company_id)
     _commit(db); db.refresh(obj)
     return _dict(obj, TIME_FIELDS)
 

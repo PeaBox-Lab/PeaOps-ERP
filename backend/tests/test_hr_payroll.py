@@ -277,7 +277,11 @@ def test_hr_deletes_and_payroll_generation_are_audited():
             company_id=company_id, action="delete", entity_id=str(dept.json()["id"])).one()
         assert delete_event.entity_type == "hr_departments"
         assert delete_event.actor == str(admin_id)
+        create_event = db.query(AuditEvent).filter_by(
+            company_id=company_id, action="create", entity_type="hr_departments",
+            entity_id=str(dept.json()["id"])).one()
+        assert create_event.actor == str(admin_id)
         run_event = db.query(AuditEvent).filter_by(
-            company_id=company_id, action="generate", entity_type="payroll_run",
+            company_id=company_id, action="generate", entity_type="hr_payroll_runs",
             entity_id=str(run.json()["id"])).one()
         assert run_event.actor == str(admin_id)

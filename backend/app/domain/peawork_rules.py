@@ -78,6 +78,29 @@ def normalize_base_url(value: str) -> str:
     return url
 
 
+def host_matches_allowlist(host: str, entries: list[str]) -> bool:
+    """Match a hostname against PEAOPS_PEAWORK_ALLOWED_HOSTS entries.
+
+    Entries are exact hostnames (``hr.example.com``) or wildcard suffixes
+    (``*.example.com`` matches any subdomain but not the bare domain).
+    An empty entry list means "no allowlist configured" and matches nothing
+    here — callers decide what unrestricted means for their context.
+    """
+    normalized = str(host or "").strip().lower().rstrip(".")
+    if not normalized:
+        return False
+    for entry in entries:
+        candidate = str(entry or "").strip().lower().rstrip(".")
+        if not candidate:
+            continue
+        if candidate.startswith("*."):
+            if normalized.endswith(candidate[1:]):
+                return True
+        elif normalized == candidate:
+            return True
+    return False
+
+
 def validate_env_name(value: str) -> str:
     name = str(value or "").strip()
     if not ENV_NAME.match(name):

@@ -293,6 +293,11 @@ profile/accounts are missing); integrated sales/supplier invoicing fails
 409 on incomplete profiles instead of completing with `journal_id=None`
 (same idempotency key retryable); latent integrated-journal flush-order
 bug fixed; legacy record-only depreciate route removed. Suite at 197 tests.
+
+**Done later 2026-12-10 (egress + HR auditing):** PeaWork fetches resolve
+and classify the target host (non-public refused unless allowlisted via
+`PEAOPS_PEAWORK_ALLOWED_HOSTS`), redirects disabled; HR create/update
+mutations and payroll-run deletion now audited. Suite at 199 tests.
 1. Sweep legacy `routes.py`: per-endpoint `require_permission` +
    `require_company_access`/`entity_for_company` on every route; validate
    every foreign ID against the company (BOM, maintenance, treasury,

@@ -6,12 +6,14 @@ accounting exports and turns them into source-keyed, reversible GL journals.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
+import socket
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -27,11 +29,12 @@ from app.domain.models import (
     Account, Company, IntegrationEvent, JournalEntry, PeaworkConnection,
 )
 from app.domain.peawork_rules import (
-    claim_bundle, claim_idempotency_key, export_bundle, idempotency_key,
+    claim_bundle, claim_idempotency_key, export_bundle, host_matches_allowlist, idempotency_key,
     normalize_base_url, normalize_claim, normalize_export, normalize_run_metadata,
     parse_account_mappings, resolve_account, resolve_claim_expense_account,
     validate_claim_id, validate_env_name, validate_run_id,
 )
+from app.core.config import settings
 from app.security.service import require_permission
 
 router = APIRouter(prefix="/api/v1/integrations/peawork", tags=["peawork-integration"])
@@ -141,16 +144,55 @@ def _require_company_accounts(db: Session, company_id: int, account_ids: list[in
     return sorted(ids)
 
 
+def _validate_egress(connection: PeaworkConnection) -> None:
+    """Block SSRF to non-public addresses via the tenant-configured base URL.
+
+    Defence in depth beyond the save-time literal-IP checks in
+    ``normalize_base_url``: resolves the hostname now and rejects any
+    private/loopback/link-local/reserved result (DNS-rebinding to internal
+    services or cloud metadata). Hosts explicitly allowlisted via
+    ``PEAOPS_PEAWORK_ALLOWED_HOSTS`` are trusted by the operator and may
+    resolve privately (the normal on-prem compose service-name case); when
+    an allowlist is configured, non-matching hosts are rejected outright.
+    Residual TOCTOU between resolution here and httpx's own resolution is
+    documented in docs/INTEGRATION.md.
+    """
+    parsed = urlparse(connection.base_url)
+    host = (parsed.hostname or "").lower()
+    if not host:
+        raise HTTPException(400, "PeaWork base URL has no host")
+    entries = [item for item in (part.strip() for part in settings.peawork_allowed_hosts.split(",")) if item]
+    if entries:
+        if not host_matches_allowlist(host, entries):
+            raise HTTPException(409, "PeaWork host is not in PEAOPS_PEAWORK_ALLOWED_HOSTS")
+        return
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+    except (socket.gaierror, UnicodeError) as exc:
+        raise HTTPException(502, "PeaWork host cannot be resolved") from exc
+    for info in infos:
+        address = ipaddress.ip_address(info[4][0])
+        if (address.is_private or address.is_loopback or address.is_link_local
+                or address.is_reserved or address.is_multicast or address.is_unspecified):
+            raise HTTPException(
+                409,
+                "PeaWork base URL resolves to a non-public address; "
+                "allowlist the host via PEAOPS_PEAWORK_ALLOWED_HOSTS for internal HRMS deployments")
+
+
 def _fetch_json(connection: PeaworkConnection, path: str) -> Any:
     """Fetch a PeaWork API payload with the configured service-user token."""
     token = os.getenv(connection.credential_env)
     if not token:
         raise HTTPException(409, f"Environment variable {connection.credential_env} is not set on the API server")
+    _validate_egress(connection)
     try:
         response = httpx.get(
             f"{connection.base_url}{path}",
             headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
             timeout=20.0,
+            follow_redirects=False,
         )
         response.raise_for_status()
         return response.json()

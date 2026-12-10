@@ -1,6 +1,14 @@
 
 # Changelog
 
+## Unreleased — Phase 2B PeaWork egress allowlist & HR mutation auditing
+### Fixed
+- PeaWork SSRF residual: bridge fetches now resolve the configured hostname and refuse non-public results (private/loopback/link-local/reserved) unless the operator allowlists the host via `PEAOPS_PEAWORK_ALLOWED_HOSTS` (exact or `*.suffix` entries — the supported path for internal compose service names); redirects are explicitly never followed. TOCTOU residual documented in `docs/INTEGRATION.md`.
+- HR auditing completed: every HR create/update (departments, designations, employees, attendance incl. upsert branches, leave balances/requests, salary structures incl. upsert, expense claims, time entries) and payroll-run deletion now write audit events with actor + company, joining the deletes/generation/approvals covered previously. HR entity names in audit rows are now uniformly the table names.
+
+### Changed
+- Backend suite expanded from 197 to 199 passing tests.
+
 ## Unreleased — Phase 2B atomic GL posting
 ### Fixed
 - Invoice posting and payment creation now post their GL journals **atomically** in the same transaction (shared `post_invoice_gl`/`post_payment_gl` helpers in `finance_routes.py`, also used by subledger sync with identical mappings). A missing posting profile or account fails the whole operation with 409 and persists nothing, instead of leaving posted subledgers with no GL counterpart until a manual sync. `POST /invoices/{id}/post` permission aligned to `finance:invoice`.

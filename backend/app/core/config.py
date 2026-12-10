@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     sso_state_seconds: int = 300
     allowed_origins: str = "http://localhost:5173"
     trust_proxy_headers: bool = False
+    peawork_allowed_hosts: str = ""
     auto_create_schema: bool = True
     smtp_host: str = ""
     smtp_port: int = 587

@@ -416,3 +416,80 @@ def test_peawork_connection_rejects_secret_env_names_and_private_urls():
         with pytest.raises(ValueError):
             normalize_base_url(url)
     assert normalize_base_url("https://hr.example.test") == "https://hr.example.test"
+
+
+def test_peawork_egress_blocks_private_resolution_and_honours_allowlist(monkeypatch):
+    """Phase 2B: a tenant-configured PeaWork hostname resolving to a
+    non-public address (internal service / cloud metadata via DNS) must be
+    refused before any fetch, unless the operator allowlisted the host."""
+    import socket as _socket
+
+    from fastapi import HTTPException as _HTTPException
+
+    from app.core.config import settings
+    from app.domain.peawork_rules import host_matches_allowlist
+
+    assert host_matches_allowlist("hr.example.com", ["hr.example.com"])
+    assert host_matches_allowlist("a.hr.example.com", ["*.example.com"])
+    assert not host_matches_allowlist("example.com", ["*.example.com"])
+    assert not host_matches_allowlist("evil.com", ["hr.example.com"])
+
+    connection = PeaworkConnection(company_id=1, organization_id=ORG_ID,
+                                   base_url="https://hr.example.test", credential_env=TOKEN_ENV)
+
+    def fake_private(host, port, proto=0, *args, **kwargs):
+        return [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("10.0.0.9", port))]
+
+    def fake_public(host, port, proto=0, *args, **kwargs):
+        return [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
+
+    monkeypatch.setattr(settings, "peawork_allowed_hosts", "")
+    monkeypatch.setattr(peawork_routes.socket, "getaddrinfo", fake_private)
+    with pytest.raises(_HTTPException) as exc:
+        peawork_routes._validate_egress(connection)
+    assert exc.value.status_code == 409
+
+    monkeypatch.setattr(peawork_routes.socket, "getaddrinfo", fake_public)
+    peawork_routes._validate_egress(connection)  # public resolution passes
+
+    # Operator-allowlisted host is trusted even when it resolves privately.
+    monkeypatch.setattr(settings, "peawork_allowed_hosts", "hr.example.test")
+    monkeypatch.setattr(peawork_routes.socket, "getaddrinfo", fake_private)
+    peawork_routes._validate_egress(connection)
+
+    # With an allowlist configured, other hosts are rejected outright.
+    monkeypatch.setattr(settings, "peawork_allowed_hosts", "other.example.com")
+    with pytest.raises(_HTTPException) as exc2:
+        peawork_routes._validate_egress(connection)
+    assert exc2.value.status_code == 409
+
+
+def test_peawork_fetch_disables_redirects(monkeypatch):
+    import socket as _socket
+
+    from app.core.config import settings
+
+    monkeypatch.setenv(TOKEN_ENV, "service-session-token")
+    monkeypatch.setattr(settings, "peawork_allowed_hosts", "")
+    monkeypatch.setattr(peawork_routes.socket, "getaddrinfo",
+                        lambda host, port, proto=0, *a, **k: [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))])
+    captured = {}
+
+    class _Response:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"ok": True}
+
+    def fake_get(url, **kwargs):
+        captured.update(kwargs)
+        captured["url"] = url
+        return _Response()
+
+    monkeypatch.setattr(peawork_routes.httpx, "get", fake_get)
+    connection = PeaworkConnection(company_id=1, organization_id=ORG_ID,
+                                   base_url="https://hr.example.test", credential_env=TOKEN_ENV)
+    assert peawork_routes._fetch_json(connection, "/api/v2/ping") == {"ok": True}
+    assert captured["follow_redirects"] is False
+    assert captured["headers"]["Authorization"] == "Bearer service-session-token"
