@@ -1,6 +1,14 @@
 
 # Changelog
 
+## Unreleased — Phase 2C document lifecycle (cancel transitions)
+### Added
+- Cancel endpoints for operational documents with state guards and audit events: sales quotes (`draft`/`sent`), sales orders (`draft`/`confirmed`), purchase requests (`draft`/`submitted`), RFQs (`draft`/`issued`), purchase orders (`draft`/`confirmed`), stock transfers (`draft` only — posted transfers are immutable here), and work orders (`draft`/`planned`/`released`). Documents already delivered/received/posted/completed reject cancellation with 409; cross-tenant attempts 403. Frontend Cancel actions added on all seven pages.
+- New `backend/tests/test_document_lifecycle.py` (4 tests).
+
+### Changed
+- Backend suite expanded from 202 to 206 passing tests. GRN/delivery voiding (inventory + GL reversal) remains a follow-up slice.
+
 ## Unreleased — Phase 2B frontend completion (HR edits/deletes, settings prefill, permission gating)
 ### Fixed
 - Permission gating mirrors backend `authorize()` semantics: `admin:*` no longer satisfies `super_admin:*`, and domain-prefix matching (`data:view` implying `data:write`) is gone — read-only users no longer see Create/Action tabs they cannot use.

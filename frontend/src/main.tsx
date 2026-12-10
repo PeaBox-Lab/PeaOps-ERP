@@ -324,6 +324,7 @@ const M: ModuleCfg[] = [
       { key: 'currency', label: 'Currency', def: 'INR' },
       { key: 'notes', label: 'Notes', def: 'Thanks for your business' },
     ], lines: SALES_LINES('Quoted items') }, actions: [{ label: 'Send quote', path: id => `/sales-quotes/${id}/send`, body: '{}' },
+      { label: 'Cancel quote', path: id => `/sales-quotes/${id}/cancel`, body: '{}', permission: 'sales:write' },
       { label: 'Download PDF', path: id => `/sales-quotes/${id}/pdf`, body: '{}', method: 'GET' },
       { label: 'Send email', path: id => `/sales-quotes/${id}/send-email`, body: '{}', spec: { title: 'Send quote by email', fields: [
         { key: 'to_email', label: 'Recipient email', type: 'text', required: true, def: '', placeholder: 'customer@example.com' },
@@ -338,6 +339,7 @@ const M: ModuleCfg[] = [
       { key: 'currency', label: 'Currency', def: 'INR' },
     ], lines: SALES_LINES('Order items') }, actions: [
       { label: 'Confirm order', path: id => `/sales-orders/${id}/confirm`, body: '{}' },
+      { label: 'Cancel order', path: id => `/sales-orders/${id}/cancel`, body: '{}', permission: 'sales:write' },
       { label: 'Convert quote → order', path: id => `/sales-quotes/${id}/convert`, body: '{}', spec: { title: 'Convert quote to order', fields: [
         { key: 'order_date', label: 'Order date', type: 'date', required: true, def: today() },
         { key: 'promised_date', label: 'Promised date (optional)', type: 'date' },
@@ -369,7 +371,7 @@ const M: ModuleCfg[] = [
       { key: 'requester', label: 'Requester', required: true, def: 'admin' },
       { key: 'department', label: 'Department', def: 'Engineering' },
       { key: 'justification', label: 'Justification', def: 'Stock replenishment' },
-    ], lines: ITEM_LINES('Requested items') }, actions: [{ label: 'Submit request', path: id => `/purchase-requests/${id}/submit`, body: '{}' }] },
+    ], lines: ITEM_LINES('Requested items') }, actions: [{ label: 'Submit request', path: id => `/purchase-requests/${id}/submit`, body: '{}' }, { label: 'Cancel request', path: id => `/purchase-requests/${id}/cancel`, body: '{}', permission: 'procurement:write' }] },
     { id: 'rfqs', title: 'RFQs', getPath: '/rfqs', post: { label: 'Create RFQ', path: '/rfqs', body: '{}' }, spec: { title: 'New RFQ', fields: [
       { key: 'purchase_request_id', label: 'Purchase request ID (optional)', type: 'number', min: 1 },
       { key: 'rfq_date', label: 'RFQ date', type: 'date', required: true, def: today() },
@@ -380,7 +382,7 @@ const M: ModuleCfg[] = [
       { key: 'item_id', label: 'Item ID', type: 'number', def: '1' },
       { key: 'description', label: 'Description', def: 'Bench power supply' },
       { key: 'quantity', label: 'Qty', type: 'number', def: '1' },
-    ] } }, actions: [{ label: 'Issue RFQ', path: id => `/rfqs/${id}/issue`, body: '{}' }, { label: 'Compare RFQ quotes', path: id => `/rfqs/${id}/comparison`, body: '{}', method: 'GET' }] },
+    ] } }, actions: [{ label: 'Issue RFQ', path: id => `/rfqs/${id}/issue`, body: '{}' }, { label: 'Cancel RFQ', path: id => `/rfqs/${id}/cancel`, body: '{}', permission: 'procurement:write' }, { label: 'Compare RFQ quotes', path: id => `/rfqs/${id}/comparison`, body: '{}', method: 'GET' }] },
     { id: 'supplier-quotes', title: 'Supplier quotes', getPath: '/supplier-quotes', post: { label: 'Record supplier quote', path: '/supplier-quotes', body: '{}' }, spec: { title: 'New supplier quote', fields: [
       { key: 'rfq_id', label: 'RFQ ID', type: 'number', required: true, def: '1', min: 1 },
       { key: 'supplier_id', label: 'Supplier', type: 'select', required: true, asNumber: true, optionsFrom: { ...SUPPLIER_SRC } },
@@ -398,6 +400,7 @@ const M: ModuleCfg[] = [
       { key: 'currency', label: 'Currency', def: 'INR' },
     ], lines: PURCHASE_LINES('Ordered items') }, actions: [
       { label: 'Confirm order', path: id => `/purchase-orders/${id}/confirm`, body: '{}' },
+      { label: 'Cancel order', path: id => `/purchase-orders/${id}/cancel`, body: '{}', permission: 'procurement:write' },
       { label: 'Receive goods', path: id => `/purchase-orders/${id}/receipts`, body: '{}', spec: { title: 'Receive goods', fields: [
         { key: 'number', label: 'Receipt number', required: true, def: 'GRN-0001' },
         { key: 'receipt_date', label: 'Receipt date', type: 'date', required: true, def: today() },
@@ -468,7 +471,7 @@ const M: ModuleCfg[] = [
     ], lines: { key: 'lines', label: 'Items to transfer', addLabel: 'Add item', minRows: 1, columns: [
       { key: 'item_id', label: 'Item', type: 'select', optionsFrom: { ...ITEM_SRC }, asNumber: true },
       { key: 'quantity', label: 'Qty', type: 'number', def: '10' },
-    ] } }, actions: [{ label: 'Post transfer', path: id => `/stock-transfers/${id}/post`, body: '{}' }] },
+    ] } }, actions: [{ label: 'Post transfer', path: id => `/stock-transfers/${id}/post`, body: '{}' }, { label: 'Cancel transfer', path: id => `/stock-transfers/${id}/cancel`, body: '{}', permission: 'inventory:transfer' }] },
     { id: 'reservations', title: 'Reservations', getPath: '/inventory/reservations', post: { label: 'Reserve stock', path: '/inventory/reservations', body: '{}' }, spec: { title: 'Reserve stock', fields: [
       { key: 'item_id', label: 'Item', type: 'select', required: true, optionsFrom: { ...ITEM_SRC }, asNumber: true },
       { key: 'warehouse_id', label: 'Warehouse', type: 'select', required: true, optionsFrom: { ...WAREHOUSE_SRC }, asNumber: true },
@@ -524,7 +527,7 @@ const M: ModuleCfg[] = [
       { key: 'status', label: 'Status', type: 'select', def: 'draft', options: [['draft', 'Draft'], ['planned', 'Planned'], ['released', 'Released'], ['completed', 'Completed']] },
       { key: 'planned_date', label: 'Planned date', type: 'date', required: true, def: '2026-12-01' },
       { key: 'quantity', label: 'Quantity', type: 'number', def: '10', step: 'any' },
-    ] }, empty: 'No work orders yet.' },
+    ] }, actions: [{ label: 'Cancel work order', path: id => `/work-orders/${id}/cancel`, body: '{}', permission: 'data:write' }], empty: 'No work orders yet.' },
   ]},
   { id: 'projects', label: 'Projects', icon: '◒', pages: [
     { id: 'projects', title: 'Projects', getPath: '/projects', post: { label: 'Create project', path: '/projects', body: '{}' }, spec: { title: 'New project', fields: [

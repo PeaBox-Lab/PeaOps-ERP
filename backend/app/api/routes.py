@@ -58,6 +58,20 @@ from .schemas import (
 router = APIRouter(prefix="/api/v1")
 def audit(db: Session, action: str, entity_type: str, entity_id: int | str, details: str = "", actor: str = "system", company_id: int | None = None):
     db.add(AuditEvent(company_id=company_id, actor=actor, action=action, entity_type=entity_type, entity_id=str(entity_id), details=details))
+def _cancel_document(db: Session, obj, allowed: set[str], entity_type: str, principal: dict):
+    """Shared cancel transition for operational documents (Phase 2C).
+
+    Only documents in a pre-commitment state may be cancelled; anything
+    already delivered/posted/received must go through its reversal path.
+    """
+    if obj.status not in allowed:
+        raise HTTPException(409, f"Only documents in {sorted(allowed)} may be cancelled (current: {obj.status})")
+    obj.status = "cancelled"
+    audit(db, "cancel", entity_type, obj.id, obj.number, actor=str(principal["sub"]), company_id=obj.company_id)
+    db.commit(); db.refresh(obj)
+    return obj
+
+
 def require_open_period(db: Session, company_id: int, at_date):
     blocked = find_blocked_period(db, company_id, at_date)
     if blocked: raise HTTPException(409, f"Period {blocked.code} is {blocked.status}; postings on {at_date} are not allowed")
@@ -414,6 +428,13 @@ def send_sales_quote(quote_id: int, db: Session = Depends(get_db), principal=Dep
     try: obj.send()
     except ValueError as exc: raise HTTPException(409, str(exc))
     audit(db, "send", "sales_quote", obj.id, obj.number, actor=str(principal["sub"])); db.commit(); return sales_view(obj)
+@router.post("/sales-quotes/{quote_id}/cancel")
+def cancel_sales_quote(quote_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("sales:write"))):
+    obj = entity_for_company(db, SalesQuote, quote_id, principal, "Sales quotation")
+    _cancel_document(db, obj, {"draft", "sent"}, "sales_quote", principal)
+    return sales_view(obj)
+
+
 @router.get("/sales-quotes")
 def list_sales_quotes(company_id: int, status: str | None = None, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
     require_company_access(principal, company_id)
@@ -476,6 +497,13 @@ def confirm_sales_order(order_id: int, data: OrderConfirmation, db: Session = De
         audit(db, "credit_override", "sales_order", order.id, data.override_reason, actor=str(principal["sub"]), company_id=order.company_id)
     order.status = "confirmed"; audit(db, "confirm", "sales_order", order.id, f"exposure={exposure}", actor=str(principal["sub"]), company_id=order.company_id)
     db.commit(); return sales_view(order) | {"credit_exposure": str(exposure)}
+@router.post("/sales-orders/{order_id}/cancel")
+def cancel_sales_order(order_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("sales:write"))):
+    obj = entity_for_company(db, SalesOrder, order_id, principal, "Sales order")
+    _cancel_document(db, obj, {"draft", "confirmed"}, "sales_order", principal)
+    return sales_view(obj)
+
+
 @router.post("/sales-orders/{order_id}/invoice")
 def invoice_sales_order(order_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("sales:write"))):
     order = db.scalar(select(SalesOrder).options(selectinload(SalesOrder.lines)).where(SalesOrder.id == order_id))
@@ -542,6 +570,13 @@ def submit_purchase_request(request_id: int, db: Session = Depends(get_db), prin
     return {"id": obj.id, "number": obj.number, "status": obj.status}
 
 
+@router.post("/purchase-requests/{request_id}/cancel")
+def cancel_purchase_request(request_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("procurement:write"))):
+    obj = entity_for_company(db, PurchaseRequest, request_id, principal, "Purchase request")
+    _cancel_document(db, obj, {"draft", "submitted"}, "purchase_request", principal)
+    return {"id": obj.id, "number": obj.number, "status": obj.status}
+
+
 @router.get("/purchase-requests")
 def list_purchase_requests(company_id: int, status: str | None = None, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
     require_company_access(principal, company_id)
@@ -579,6 +614,13 @@ def issue_rfq(rfq_id: int, db: Session = Depends(get_db), principal=Depends(requ
     try: obj.issue()
     except ValueError as exc: raise HTTPException(409, str(exc))
     audit(db, "issue", "rfq", obj.id, obj.number, actor=str(principal["sub"])); db.commit()
+    return {"id": obj.id, "number": obj.number, "status": obj.status}
+
+
+@router.post("/rfqs/{rfq_id}/cancel")
+def cancel_rfq(rfq_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("procurement:write"))):
+    obj = entity_for_company(db, RequestForQuote, rfq_id, principal, "RFQ")
+    _cancel_document(db, obj, {"draft", "issued"}, "rfq", principal)
     return {"id": obj.id, "number": obj.number, "status": obj.status}
 
 
@@ -685,6 +727,13 @@ def confirm_purchase_order(order_id: int, db: Session = Depends(get_db), princip
     try: obj.confirm()
     except ValueError as exc: raise HTTPException(409, str(exc))
     audit(db, "confirm", "purchase_order", obj.id, obj.number, actor=str(principal["sub"])); db.commit(); return procurement_view(obj)
+
+
+@router.post("/purchase-orders/{order_id}/cancel")
+def cancel_purchase_order(order_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("procurement:write"))):
+    obj = entity_for_company(db, PurchaseOrder, order_id, principal, "Purchase order")
+    _cancel_document(db, obj, {"draft", "confirmed"}, "purchase_order", principal)
+    return procurement_view(obj)
 
 
 @router.get("/purchase-orders")
@@ -987,6 +1036,13 @@ def post_stock_transfer(transfer_id: int, db: Session = Depends(get_db), princip
                     lot_number=line.lot_number,serial_number=line.serial_number,notes=obj.notes))
         obj.status="posted"; audit(db,"post","stock_transfer",obj.id,obj.number, actor=str(principal["sub"])); db.commit()
     except ValueError as exc: raise HTTPException(409, str(exc))
+    return {"id": obj.id, "number": obj.number, "status": obj.status}
+
+
+@router.post("/stock-transfers/{transfer_id}/cancel")
+def cancel_stock_transfer(transfer_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("inventory:transfer"))):
+    obj = entity_for_company(db, StockTransfer, transfer_id, principal, "Stock transfer")
+    _cancel_document(db, obj, {"draft"}, "stock_transfer", principal)
     return {"id": obj.id, "number": obj.number, "status": obj.status}
 
 
@@ -2137,6 +2193,13 @@ def create_work_order(data: WorkOrderCreate, db: Session = Depends(get_db), prin
                    planned_date=data.planned_date, scheduled_date=data.scheduled_date, quantity=data.quantity)
     db.add(wo); db.commit(); db.refresh(wo)
     return wo
+
+@router.post("/work-orders/{work_order_id}/cancel")
+def cancel_work_order(work_order_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
+    obj = entity_for_company(db, WorkOrder, work_order_id, principal, "Work order")
+    _cancel_document(db, obj, {"draft", "planned", "released"}, "work_order", principal)
+    return obj
+
 
 # --- Projects ---
 @router.get("/projects")

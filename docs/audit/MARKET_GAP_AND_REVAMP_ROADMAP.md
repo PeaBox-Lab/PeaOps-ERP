@@ -313,6 +313,14 @@ permission checks, 422 detail formatting, dashboard company-switch reload.
 Nested time-entry delete remains API-only (path needs project id; edit works
 via a project-id spec field). Verified by tsc, production build, and
 Playwright test listing (8 tests parse; live run still needs the seeded stack).
+
+**Done later 2026-12-10 (Phase 2C lifecycle, first slice):** cancel
+transitions with state guards + audit events for sales quotes/orders,
+purchase requests, RFQs, purchase orders, stock transfers and work orders
+(pre-commitment states only; delivered/received/posted/completed reject
+with 409), frontend Cancel actions. GRN/delivery voiding with inventory +
+GL reversal is the next 2C slice, followed by manufacturing
+issue/receipt costing. Suite at 206 tests.
 1. Sweep legacy `routes.py`: per-endpoint `require_permission` +
    `require_company_access`/`entity_for_company` on every route; validate
    every foreign ID against the company (BOM, maintenance, treasury,
