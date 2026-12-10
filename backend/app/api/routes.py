@@ -20,6 +20,7 @@ from app.services.pdf_maker import build_document, pdf_text
 from app.services.email_sender import send_email
 from xml.sax.saxutils import escape as xml_escape
 from .tenant import require_company_access, entity_for_company, validate_account_ids
+from app.api.finance_routes import post_invoice_gl, post_payment_gl
 from app.domain.period_guard import find_blocked_period, PeriodClosed
 from app.domain.models import (
     Company, Account, JournalEntry, JournalLine, AuditEvent, Party, FiscalPeriod,
@@ -273,15 +274,19 @@ def create_invoice(data: InvoiceCreate, db: Session = Depends(get_db), principal
     db.commit(); db.refresh(obj)
     return invoice_view(obj)
 @router.post("/invoices/{invoice_id}/post")
-def post_invoice(invoice_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
+def post_invoice(invoice_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("finance:invoice"))):
     obj = db.scalar(select(Invoice).options(selectinload(Invoice.lines)).where(Invoice.id == invoice_id))
     if not obj: raise HTTPException(404, "Invoice not found")
     require_company_access(principal, obj.company_id)
     require_open_period(db, obj.company_id, obj.invoice_date)
     try: obj.post()
     except ValueError as exc: raise HTTPException(409, str(exc))
-    audit(db, "post", f"{obj.invoice_type}_invoice", obj.id, obj.number, actor=str(principal["sub"])); db.commit(); db.refresh(obj)
-    return invoice_view(obj)
+    # Atomic GL posting (Phase 2B): the journal posts in the same transaction;
+    # a missing posting profile fails the whole post with 409 and the status
+    # change is rolled back, instead of diverging subledger vs GL.
+    entry = post_invoice_gl(db, obj, actor=str(principal["sub"]))
+    audit(db, "post", f"{obj.invoice_type}_invoice", obj.id, obj.number, actor=str(principal["sub"]), company_id=obj.company_id); db.commit(); db.refresh(obj)
+    return invoice_view(obj) | {"journal_entry_id": entry.id if entry else None}
 @router.get("/invoices")
 def list_invoices(company_id: int, invoice_type: str | None = None, status: str | None = None, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
     require_company_access(principal, company_id)
@@ -314,11 +319,16 @@ def create_payment(data: PaymentCreate, db: Session = Depends(get_db), principal
         if not bank or bank.company_id != data.company_id: raise HTTPException(404, "Bank account not found for company")
     require_open_period(db, data.company_id, data.payment_date)
     obj = Payment(**data.model_dump(), unallocated_amount=data.amount)
-    db.add(obj); db.flush(); audit(db, "post", data.payment_type, obj.id, obj.reference, actor=str(principal["sub"]), company_id=data.company_id)
+    db.add(obj); db.flush()
+    # Atomic GL posting (Phase 2B): same transaction as the payment itself;
+    # missing profile/accounts fail the create with 409 and persist nothing.
+    entry = post_payment_gl(db, obj, actor=str(principal["sub"]))
+    audit(db, "post", data.payment_type, obj.id, obj.reference, actor=str(principal["sub"]), company_id=data.company_id)
     db.commit(); db.refresh(obj)
     return {"id": obj.id, "reference": obj.reference, "exchange_rate": str(obj.exchange_rate),
             "amount": str(obj.amount), "base_amount": str(obj.base_amount),
-            "unallocated_amount": str(obj.unallocated_amount), "status": obj.status}
+            "unallocated_amount": str(obj.unallocated_amount), "status": obj.status,
+            "journal_entry_id": entry.id if entry else None}
 @router.post("/payments/{payment_id}/allocate")
 def allocate_payment(payment_id: int, data: AllocationCreate, db: Session = Depends(get_db),
                      principal=Depends(require_permission("finance:payment"))):
@@ -1084,10 +1094,14 @@ def integrated_sales_invoice(order_id: int, data: IntegratedSalesInvoiceCreate, 
     invoice.recalculate();db.add(invoice);db.flush()
     cost=db.scalar(select(func.coalesce(func.sum(InventoryMovement.movement_value),0)).where(InventoryMovement.company_id==order.company_id,InventoryMovement.reference_type=="sales_delivery",InventoryMovement.reference_id.in_(select(func.cast(SalesDelivery.id,String)).where(SalesDelivery.sales_order_id==order.id)))) or Decimal("0")
     profile=db.scalar(select(PostingProfile).where(PostingProfile.company_id==order.company_id,PostingProfile.profile_type=="sales"))
-    journal_id=None
-    if profile and all([profile.receivable_account_id,profile.revenue_account_id,profile.inventory_account_id,profile.cogs_account_id]):
-        specs=sales_journal(invoice.total_amount,cost);mapping={"accounts_receivable":profile.receivable_account_id,"revenue":profile.revenue_account_id,"inventory":profile.inventory_account_id,"cost_of_goods_sold":profile.cogs_account_id}
-        journal=JournalEntry(company_id=order.company_id,reference=f"AR-{invoice.number}",description=f"Integrated sales posting {order.number}",lines=[JournalLine(account_id=mapping[name],memo=invoice.number,debit=debit,credit=credit) for name,debit,credit in specs]);journal.post();db.add(journal);db.flush();journal_id=journal.id;link_documents(db,order.company_id,"invoice",invoice.id,"journal_entry",journal.id,"posted_by")
+    if not (profile and all([profile.receivable_account_id,profile.revenue_account_id,profile.inventory_account_id,profile.cogs_account_id])):
+        raise HTTPException(409,"Sales posting profile is incomplete; configure receivable, revenue, inventory and COGS accounts")
+    specs=sales_journal(invoice.total_amount,cost);mapping={"accounts_receivable":profile.receivable_account_id,"revenue":profile.revenue_account_id,"inventory":profile.inventory_account_id,"cost_of_goods_sold":profile.cogs_account_id}
+    journal=JournalEntry(company_id=order.company_id,reference=f"AR-{invoice.number}",description=f"Integrated sales posting {order.number}",lines=[JournalLine(account_id=mapping[name],memo=invoice.number,debit=debit,credit=credit) for name,debit,credit in specs])
+    db.add(journal);db.flush()
+    try: journal.post()
+    except ValueError as exc: raise HTTPException(409,f"Integrated sales journal cannot post: {exc}")
+    db.flush();journal_id=journal.id;link_documents(db,order.company_id,"invoice",invoice.id,"journal_entry",journal.id,"posted_by")
     order.status="invoiced";link_documents(db,order.company_id,"sales_order",order.id,"invoice",invoice.id,"billed_by");complete_event(event,"invoice",invoice.id,f"journal_id={journal_id or ''}");db.commit()
     return invoice_view(invoice)|{"journal_id":journal_id,"replayed":False}
 
@@ -1115,10 +1129,15 @@ def integrated_supplier_invoice(order_id: int,data: SupplierInvoiceIntegratedCre
     journal_id=None
     if matched:
         profile=db.scalar(select(PostingProfile).where(PostingProfile.company_id==order.company_id,PostingProfile.profile_type=="procurement"))
-        debit_account=profile.inventory_account_id or profile.expense_account_id if profile else None
-        if profile and debit_account and profile.payable_account_id:
-            specs=purchase_journal(invoice.total_amount);mapping={"inventory_or_expense":debit_account,"accounts_payable":profile.payable_account_id}
-            journal=JournalEntry(company_id=order.company_id,reference=f"AP-{invoice.number}",description=f"Integrated procurement posting {order.number}",lines=[JournalLine(account_id=mapping[name],memo=invoice.number,debit=debit,credit=credit) for name,debit,credit in specs]);journal.post();db.add(journal);db.flush();journal_id=journal.id;link_documents(db,order.company_id,"invoice",invoice.id,"journal_entry",journal.id,"posted_by")
+        debit_account=(profile.inventory_account_id or profile.expense_account_id) if profile else None
+        if not (profile and debit_account and profile.payable_account_id):
+            raise HTTPException(409,"Procurement posting profile is incomplete; configure inventory/expense and payable accounts")
+        specs=purchase_journal(invoice.total_amount);mapping={"inventory_or_expense":debit_account,"accounts_payable":profile.payable_account_id}
+        journal=JournalEntry(company_id=order.company_id,reference=f"AP-{invoice.number}",description=f"Integrated procurement posting {order.number}",lines=[JournalLine(account_id=mapping[name],memo=invoice.number,debit=debit,credit=credit) for name,debit,credit in specs])
+        db.add(journal);db.flush()
+        try: journal.post()
+        except ValueError as exc: raise HTTPException(409,f"Integrated procurement journal cannot post: {exc}")
+        db.flush();journal_id=journal.id;link_documents(db,order.company_id,"invoice",invoice.id,"journal_entry",journal.id,"posted_by")
     link_documents(db,order.company_id,"purchase_order",order.id,"invoice",invoice.id,"matched_to");complete_event(event,"invoice",invoice.id,f"match_status={match.status};journal_id={journal_id or ''}");db.commit()
     return invoice_view(invoice)|{"match_status":match.status,"quantity_variance":str(qty_var),"price_variance":str(price_var),"journal_id":journal_id,"replayed":False}
 
@@ -1391,16 +1410,9 @@ def create_fixed_asset(company_id: int, code: str, name: str, purchase_date: dat
     db.add(a); db.commit(); db.refresh(a)
     return a
 
-@router.post("/fixed-assets/{asset_id}/depreciate")
-def depreciate_asset(asset_id: int, months: int = 1, db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
-    a = entity_for_company(db, FixedAsset, asset_id, principal, "Asset")
-    if a.status != "active":
-        raise HTTPException(404, "Asset not found or inactive")
-    if months < 1: raise HTTPException(400, "months must be at least 1")
-    monthly = (a.cost - a.salvage_value) / Decimal(a.useful_life_months)
-    a.accumulated_depreciation = (Decimal(a.accumulated_depreciation) + monthly * months).quantize(Decimal("0.01"))
-    db.commit(); db.refresh(a)
-    return a
+# NOTE: depreciation lives only at POST /finance/fixed-assets/{id}/depreciate
+# (GL-posting, capped, idempotent). The legacy record-only depreciate route
+# was removed in Phase 2B so accumulated depreciation cannot diverge from GL.
 
 DEFAULT_PIPELINE_STAGES = [
     ("prospecting", "Prospecting", 10, False, False),

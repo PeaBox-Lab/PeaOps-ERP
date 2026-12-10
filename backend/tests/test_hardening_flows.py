@@ -358,12 +358,21 @@ def test_audit_events_record_actor_and_company():
     'system' and audit rows had no company scope, so financial postings and
     master-data writes could not be attributed. Both route-level audit()
     and finance _audit() must record the acting user and company."""
-    from app.domain.models import AuditEvent, Party
+    from app.domain.models import Account, AuditEvent, Party, PostingProfile
 
     company_id, suffix = _seed_company("AUDIT")
     with SessionLocal() as db:
         admin_user = db.query(User).filter(User.company_id == company_id, User.username == "admin").one()
         admin_id = admin_user.id
+        # Payment creation posts GL atomically (Phase 2B), so the company
+        # needs receivable/payable/clearing accounts and posting profiles.
+        ar_acct = Account(company_id=company_id, code="1100", name="Accounts Receivable", account_type="asset")
+        ap_acct = Account(company_id=company_id, code="2000", name="Accounts Payable", account_type="liability")
+        clearing_acct = Account(company_id=company_id, code="9000", name="Bank Clearing", account_type="asset")
+        db.add_all([ar_acct, ap_acct, clearing_acct]); db.flush()
+        db.add(PostingProfile(company_id=company_id, profile_type="sales", receivable_account_id=ar_acct.id))
+        db.add(PostingProfile(company_id=company_id, profile_type="procurement",
+                              payable_account_id=ap_acct.id, clearing_account_id=clearing_acct.id))
         party = Party(company_id=company_id, party_type="customer", code=f"CUST-{suffix}", name="Audit party")
         db.add(party); db.commit()
         party_id = party.id

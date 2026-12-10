@@ -1,6 +1,15 @@
 
 # Changelog
 
+## Unreleased — Phase 2B atomic GL posting
+### Fixed
+- Invoice posting and payment creation now post their GL journals **atomically** in the same transaction (shared `post_invoice_gl`/`post_payment_gl` helpers in `finance_routes.py`, also used by subledger sync with identical mappings). A missing posting profile or account fails the whole operation with 409 and persists nothing, instead of leaving posted subledgers with no GL counterpart until a manual sync. `POST /invoices/{id}/post` permission aligned to `finance:invoice`.
+- Integrated sales/supplier invoicing no longer completes silently with `journal_id=None` when the posting profile is incomplete: matched postings without a complete profile fail 409 and roll back (retryable with the same idempotency key); unbalanced integrated journals surface as 409 instead of 500. Also fixed a latent bug in both integrated paths where `journal.post()` ran before flush (status still `None`, always failing).
+- Removed the legacy record-only `POST /fixed-assets/{id}/depreciate` route (no GL, uncapped, non-idempotent); depreciation exists only via the GL-posting finance endpoint. Frontend already used the finance endpoint.
+
+### Changed
+- Backend suite expanded from 193 to 197 passing tests; subledger-sync tests updated for atomic semantics (sync now finds invoice/payment journals already linked).
+
 ## Unreleased — Phase 2B audit-actor threading
 ### Fixed
 - Audit trail attribution: `AuditEvent` now records the acting user and company (`company_id` added by migration `20261205_0025`) at every `audit()`/`_audit()` call site in routes, finance and PeaWork modules — including auto-posted journals, which thread the actor through `_post_journal`/`_post_source_journal`. Previously every row defaulted to actor `system` with no tenant scope.

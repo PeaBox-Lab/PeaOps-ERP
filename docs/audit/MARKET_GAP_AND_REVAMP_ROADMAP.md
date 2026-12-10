@@ -284,6 +284,15 @@ threaded through all 31 routes `audit()` sites, finance `_audit()` and
 bundle postings, and HR `_delete`/payroll-generation/leave+claim approvals
 via `_audit_hr`. AST scan confirms zero audit/posting calls without an
 actor. HR creates/patches are still unaudited. Suite at 193 tests.
+
+**Done later 2026-12-10 (atomic GL posting):** `post_invoice_gl`/
+`post_payment_gl` helpers extracted in `finance_routes.py` (identical
+mappings to subledger sync, which now delegates to them); invoice post and
+payment create post GL in the same transaction (409 + rollback when the
+profile/accounts are missing); integrated sales/supplier invoicing fails
+409 on incomplete profiles instead of completing with `journal_id=None`
+(same idempotency key retryable); latent integrated-journal flush-order
+bug fixed; legacy record-only depreciate route removed. Suite at 197 tests.
 1. Sweep legacy `routes.py`: per-endpoint `require_permission` +
    `require_company_access`/`entity_for_company` on every route; validate
    every foreign ID against the company (BOM, maintenance, treasury,

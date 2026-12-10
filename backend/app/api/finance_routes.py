@@ -735,6 +735,76 @@ def reverse_invoice(invoice_id: int, data: ReverseIn, db: Session = Depends(get_
     return {"invoice_id": invoice.id, "invoice_status": invoice.status, "reversal_journal_id": reversal.id}
 
 
+def post_invoice_gl(db: Session, invoice: Invoice, actor: str = "system") -> JournalEntry | None:
+    """Post an invoice's GL journal using the company posting profiles.
+
+    This is the single mapping used both by subledger sync and by atomic
+    invoice posting (Phase 2B): AR Dr receivable / Cr revenue, AP Dr
+    expense-or-inventory / Cr payable, always at ``base_amount``. Raises
+    HTTPException(409) when profiles/accounts are missing or the amount is
+    zero, so callers can fail the whole transaction atomically. Returns
+    None when a concurrent poster already created the journal.
+    """
+    sales_profile = _profile(db, invoice.company_id, "sales")
+    procurement_profile = _profile(db, invoice.company_id, "procurement")
+    if not sales_profile or not procurement_profile:
+        raise HTTPException(409, "Sales and procurement posting profiles must be configured")
+    amount = _money(invoice.base_amount)
+    if amount <= ZERO:
+        raise HTTPException(409, "Zero-amount invoice cannot post to GL")
+    if invoice.invoice_type == "ar":
+        ar_id, other_id = sales_profile.receivable_account_id, sales_profile.revenue_account_id
+        label = "Revenue"
+        debits, credits = [(ar_id, amount, invoice.number)], [(other_id, amount, invoice.number)]
+    else:
+        ar_id = procurement_profile.payable_account_id
+        other_id = procurement_profile.expense_account_id or procurement_profile.inventory_account_id
+        label = "Expense"
+        debits, credits = [(other_id, amount, invoice.number)], [(ar_id, amount, invoice.number)]
+    if not ar_id or not other_id:
+        raise HTTPException(409, "Posting accounts not configured")
+    return _post_source_journal(db, invoice.company_id, invoice.invoice_date,
+                                f"INV-{invoice.number[:48]}",
+                                f"{label} from invoice {invoice.number}", debits, credits,
+                                source_type="invoice", source_id=str(invoice.id), actor=actor)
+
+
+def post_payment_gl(db: Session, payment: Payment, actor: str = "system") -> JournalEntry | None:
+    """Post a payment's GL journal (same mapping as subledger sync).
+
+    Receipt: Dr bank GL (bank account's GL or procurement clearing) / Cr
+    receivable. Supplier payment: Dr payable / Cr bank GL. Raises
+    HTTPException(409) when accounts are missing or the amount is zero.
+    Returns None when a concurrent poster already created the journal.
+    """
+    sales_profile = _profile(db, payment.company_id, "sales")
+    procurement_profile = _profile(db, payment.company_id, "procurement")
+    if not sales_profile or not procurement_profile:
+        raise HTTPException(409, "Sales and procurement posting profiles must be configured")
+    amount = _money(payment.base_amount)
+    if amount <= ZERO:
+        raise HTTPException(409, "Zero-amount payment cannot post to GL")
+    bank = db.get(BankAccount, payment.bank_account_id) if payment.bank_account_id else None
+    bank_gl = bank.gl_account_id if bank and bank.company_id == payment.company_id else None
+    bank_gl = bank_gl or procurement_profile.clearing_account_id
+    if not bank_gl:
+        raise HTTPException(409, "Bank GL / clearing account not configured")
+    if payment.payment_type == "receipt":
+        ar_id = sales_profile.receivable_account_id
+        if not ar_id:
+            raise HTTPException(409, "Receivable account not configured")
+        debits, credits = [(bank_gl, amount, payment.reference)], [(ar_id, amount, payment.reference)]
+    else:
+        ap_id = procurement_profile.payable_account_id
+        if not ap_id:
+            raise HTTPException(409, "Payable account not configured")
+        debits, credits = [(ap_id, amount, payment.reference)], [(bank_gl, amount, payment.reference)]
+    return _post_source_journal(db, payment.company_id, payment.payment_date,
+                                f"PAY-{payment.reference[:48]}",
+                                f"Bank movement: {payment.reference}", debits, credits,
+                                source_type="payment", source_id=str(payment.id), actor=actor)
+
+
 @router.post("/subledger/sync")
 def sync_subledger(data: SyncIn, db: Session = Depends(get_db),
                    principal=Depends(require_permission("finance:post"))):
@@ -755,28 +825,8 @@ def sync_subledger(data: SyncIn, db: Session = Depends(get_db),
             if _has_link(db, data.company_id, "invoice", invoice.id):
                 continue
             amount = _money(invoice.base_amount)
-            if amount <= ZERO:
-                skipped.append({"source": "invoice", "id": invoice.id, "reason": "Zero amount"})
-                continue
-            if invoice.invoice_type == "ar":
-                ar_id, other_id = sales_profile.receivable_account_id, sales_profile.revenue_account_id
-                label = "Revenue"
-            else:
-                ar_id = procurement_profile.payable_account_id
-                other_id = procurement_profile.expense_account_id or procurement_profile.inventory_account_id
-                label = "Expense"
-            if not ar_id or not other_id:
-                skipped.append({"source": "invoice", "id": invoice.id, "reason": "Posting accounts not configured"})
-                continue
-            if invoice.invoice_type == "ar":
-                debits, credits = [(ar_id, amount, invoice.number)], [(other_id, amount, invoice.number)]
-            else:
-                debits, credits = [(other_id, amount, invoice.number)], [(ar_id, amount, invoice.number)]
             try:
-                entry = _post_source_journal(db, data.company_id, invoice.invoice_date,
-                                             f"INV-{invoice.number[:48]}",
-                                             f"{label} from invoice {invoice.number}", debits, credits,
-                                             source_type="invoice", source_id=str(invoice.id), actor=str(principal["sub"]))
+                entry = post_invoice_gl(db, invoice, actor=str(principal["sub"]))
             except HTTPException as exc:
                 skipped.append({"source": "invoice", "id": invoice.id, "reason": str(exc.detail)})
                 continue
@@ -792,29 +842,8 @@ def sync_subledger(data: SyncIn, db: Session = Depends(get_db),
             if _has_link(db, data.company_id, "payment", payment.id):
                 continue
             amount = _money(payment.base_amount)
-            bank = db.get(BankAccount, payment.bank_account_id) if payment.bank_account_id else None
-            bank_gl = bank.gl_account_id if bank and bank.company_id == data.company_id else None
-            bank_gl = bank_gl or procurement_profile.clearing_account_id
-            if not bank_gl:
-                skipped.append({"source": "payment", "id": payment.id, "reason": "Bank GL / clearing account not configured"})
-                continue
-            if payment.payment_type == "receipt":
-                ar_id = sales_profile.receivable_account_id
-                if not ar_id:
-                    skipped.append({"source": "payment", "id": payment.id, "reason": "Receivable account not configured"})
-                    continue
-                debits, credits = [(bank_gl, amount, payment.reference)], [(ar_id, amount, payment.reference)]
-            else:
-                ap_id = procurement_profile.payable_account_id
-                if not ap_id:
-                    skipped.append({"source": "payment", "id": payment.id, "reason": "Payable account not configured"})
-                    continue
-                debits, credits = [(ap_id, amount, payment.reference)], [(bank_gl, amount, payment.reference)]
             try:
-                entry = _post_source_journal(db, data.company_id, payment.payment_date,
-                                             f"PAY-{payment.reference[:48]}",
-                                             f"Bank movement: {payment.reference}", debits, credits,
-                                             source_type="payment", source_id=str(payment.id), actor=str(principal["sub"]))
+                entry = post_payment_gl(db, payment, actor=str(principal["sub"]))
             except HTTPException as exc:
                 skipped.append({"source": "payment", "id": payment.id, "reason": str(exc.detail)})
                 continue

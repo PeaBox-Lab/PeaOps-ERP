@@ -103,8 +103,9 @@ def test_subledger_sync_is_idempotent_and_reversals_respect_closed_periods():
     invoice_id = _invoice(company_id, headers, party_id, suffix)
 
     first = _sync(company_id, headers)
-    assert first["posted_count"] >= 1
-    assert any(item["source"] == "invoice" and item["id"] == invoice_id for item in first["posted"])
+    # Phase 2B: invoice GL posts atomically at invoice-post time, so sync
+    # finds it already linked and does not post it again.
+    assert not any(item["source"] == "invoice" and item["id"] == invoice_id for item in first["posted"])
     second = _sync(company_id, headers)
     assert second["posted_count"] == 0
 
@@ -454,9 +455,10 @@ def test_finance_path_id_endpoints_are_tenant_scoped():
     headers_a, headers_b = _auth(company_a), _auth(company_b)
     party_id = _customer(company_a, headers_a, suffix)
     invoice_id = _invoice(company_a, headers_a, party_id, suffix)
-    sync = _sync(company_a, headers_a)
-    journal_id = next(item["journal_entry_id"] for item in sync["posted"]
-                      if item["source"] == "invoice")
+    # Invoice GL posts atomically at post time now; fetch its journal directly.
+    with SessionLocal() as db:
+        journal_id = db.query(JournalEntry).filter_by(
+            company_id=company_a, source_type="invoice", source_id=str(invoice_id)).one().id
 
     note = client.post("/api/v1/finance/credit-debit-notes", json={
         "company_id": company_a, "note_type": "credit", "number": f"TN-{suffix}",
@@ -486,3 +488,150 @@ def test_finance_path_id_endpoints_are_tenant_scoped():
                        json={"reversal_date": str(date.today())}, headers=headers_b).status_code == 403
     assert client.post(f"/api/v1/finance/fixed-assets/{asset.json()['id']}/capitalize",
                        json={}, headers=headers_b).status_code == 403
+
+
+def test_invoice_post_without_profile_is_atomic():
+    """Phase 2B: posting an invoice must post its GL journal in the same
+    transaction. Without a posting profile the post fails 409, the invoice
+    stays draft, and no half-posted journal remains."""
+    from app.domain.models import Invoice
+
+    company_id, accounts, _bank_id, suffix = _seed("ATOMICINV")
+    headers = _auth(company_id)
+    party_id = _customer(company_id, headers, suffix)
+    with SessionLocal() as db:
+        db.query(PostingProfile).filter_by(company_id=company_id).delete(); db.commit()
+
+    created = client.post("/api/v1/invoices", json={
+        "company_id": company_id, "party_id": party_id, "invoice_type": "ar",
+        "number": f"INV-{suffix}-ATOMIC", "invoice_date": str(date.today()),
+        "due_date": str(date.today()), "currency": "INR", "exchange_rate": 1,
+        "lines": [{"description": "Services", "quantity": 1, "unit_price": 1000, "tax_rate": 0}],
+    }, headers=headers)
+    assert created.status_code == 200, created.text
+    invoice_id = created.json()["id"]
+
+    blocked = client.post(f"/api/v1/invoices/{invoice_id}/post", json={}, headers=headers)
+    assert blocked.status_code == 409, blocked.text
+    drafts = client.get(f"/api/v1/invoices?company_id={company_id}&status=draft", headers=headers).json()
+    assert any(i["id"] == invoice_id for i in drafts)
+    with SessionLocal() as db:
+        assert db.query(JournalEntry).filter_by(
+            company_id=company_id, source_type="invoice", source_id=str(invoice_id)).count() == 0
+
+    with SessionLocal() as db:
+        db.add(PostingProfile(company_id=company_id, profile_type="sales",
+                              receivable_account_id=accounts["1100"], revenue_account_id=accounts["4000"]))
+        db.add(PostingProfile(company_id=company_id, profile_type="procurement",
+                              payable_account_id=accounts["2000"], clearing_account_id=accounts["9000"]))
+        db.commit()
+    posted = client.post(f"/api/v1/invoices/{invoice_id}/post", json={}, headers=headers)
+    assert posted.status_code == 200, posted.text
+    assert posted.json()["journal_entry_id"]
+    with SessionLocal() as db:
+        assert db.query(JournalEntry).filter_by(
+            company_id=company_id, source_type="invoice", source_id=str(invoice_id)).count() == 1
+        assert db.get(Invoice, invoice_id).status == "open"
+    sync = _sync(company_id, headers)
+    assert not any(item["source"] == "invoice" and item["id"] == invoice_id for item in sync["posted"])
+
+
+def test_payment_create_posts_gl_atomically():
+    company_id, accounts, bank_id, suffix = _seed("ATOMICPAY")
+    headers = _auth(company_id)
+    party_id = _customer(company_id, headers, suffix)
+
+    payment = client.post("/api/v1/payments", json={
+        "company_id": company_id, "party_id": party_id, "bank_account_id": bank_id,
+        "payment_type": "receipt", "reference": f"RCT-{suffix}", "payment_date": str(date.today()),
+        "amount": 700,
+    }, headers=headers)
+    assert payment.status_code == 200, payment.text
+    assert payment.json()["journal_entry_id"]
+
+    with SessionLocal() as db:
+        entry = db.query(JournalEntry).filter_by(
+            company_id=company_id, source_type="payment", source_id=str(payment.json()["id"])).one()
+        assert entry.status == "posted"
+    balances = {row["code"]: row for row in client.get(f"/api/v1/trial-balance?company_id={company_id}",
+                                                       headers=headers).json()}
+    assert float(balances["1000"]["debit"]) >= 700
+    sync = _sync(company_id, headers)
+    assert not any(item["source"] == "payment" for item in sync["posted"])
+
+
+def test_integrated_sales_invoice_requires_complete_profile():
+    """Phase 2B: integrated invoicing must not complete silently with
+    journal_id=None when the sales posting profile is incomplete — it
+    fails 409, persists nothing, and the same idempotency key can retry."""
+    from app.domain.models import Invoice, NumberSequence, SalesOrder, SalesOrderLine
+
+    company_id, accounts, _bank_id, suffix = _seed("INTSALES")
+    headers = _auth(company_id)
+    party_id = _customer(company_id, headers, suffix)
+    with SessionLocal() as db:
+        db.query(PostingProfile).filter_by(company_id=company_id).delete()
+        db.add(NumberSequence(company_id=company_id, document_type="ar_invoice", prefix="INV", next_number=1, padding=5))
+        item = Item(company_id=company_id, sku=f"SKU-{suffix}", name="Widget", unit="EA"); db.add(item); db.flush()
+        cogs = Account(company_id=company_id, code="5000", name="Cost of Goods Sold", account_type="expense"); db.add(cogs); db.flush()
+        order = SalesOrder(company_id=company_id, customer_id=party_id, number=f"SO-{suffix}",
+                           order_date=date.today(), promised_date=date.today(), currency="INR", status="delivered")
+        order.lines = [SalesOrderLine(item_id=item.id, description="Widget", quantity=2, unit_price=500, discount_percent=0, tax_rate=0)]
+        order.recalculate(); db.add(order); db.commit()
+        order_id = order.id
+        cogs_id = cogs.id
+
+    payload = {"idempotency_key": "sales-int-atomic-1", "invoice_date": str(date.today()), "due_date": str(date.today())}
+    blocked = client.post(f"/api/v1/sales-orders/{order_id}/integrated-invoice", json=payload, headers=headers)
+    assert blocked.status_code == 409, blocked.text
+    assert "posting profile" in blocked.text
+    with SessionLocal() as db:
+        assert db.query(Invoice).filter_by(company_id=company_id).count() == 0
+        assert db.get(SalesOrder, order_id).status == "delivered"
+
+    with SessionLocal() as db:
+        db.add(PostingProfile(company_id=company_id, profile_type="sales",
+                              receivable_account_id=accounts["1100"], revenue_account_id=accounts["4000"],
+                              inventory_account_id=accounts["1200"], cogs_account_id=cogs_id))
+        db.commit()
+    done = client.post(f"/api/v1/sales-orders/{order_id}/integrated-invoice", json=payload, headers=headers)
+    assert done.status_code == 200, done.text
+    assert done.json()["journal_id"]
+    with SessionLocal() as db:
+        assert db.get(SalesOrder, order_id).status == "invoiced"
+
+
+def test_integrated_supplier_invoice_requires_profile_when_matched():
+    company_id, accounts, _bank_id, suffix = _seed("INTSUPP")
+    headers = _auth(company_id)
+    with SessionLocal() as db:
+        db.query(PostingProfile).filter_by(company_id=company_id).delete()
+        from app.domain.models import NumberSequence
+        db.add(NumberSequence(company_id=company_id, document_type="ap_invoice", prefix="PINV", next_number=1, padding=5))
+        supplier = Party(company_id=company_id, party_type="supplier", code=f"SUP-{suffix}", name="Supplier Co")
+        db.add(supplier); db.flush()
+        item = Item(company_id=company_id, sku=f"SKU-{suffix}", name="Widget", unit="EA"); db.add(item); db.flush()
+        order = PurchaseOrder(company_id=company_id, supplier_id=supplier.id, number=f"PO-{suffix}",
+                              order_date=date.today(), promised_date=date.today(), currency="INR", status="received")
+        line = PurchaseOrderLine(item_id=item.id, description="Widget", quantity=5, received_quantity=5, unit_price=200, discount_percent=0, tax_rate=0)
+        order.lines = [line]; order.recalculate(); db.add(order); db.commit()
+        order_id, line_id = order.id, line.id
+
+    from app.domain.models import Invoice
+    payload = {"idempotency_key": "supplier-int-atomic1", "invoice_date": str(date.today()),
+               "due_date": str(date.today()),
+               "lines": [{"purchase_order_line_id": line_id, "invoiced_quantity": 5, "unit_price": 200, "tax_rate": 0}]}
+    blocked = client.post(f"/api/v1/purchase-orders/{order_id}/integrated-supplier-invoice", json=payload, headers=headers)
+    assert blocked.status_code == 409, blocked.text
+    assert "posting profile" in blocked.text
+    with SessionLocal() as db:
+        assert db.query(Invoice).filter_by(company_id=company_id).count() == 0
+
+    with SessionLocal() as db:
+        db.add(PostingProfile(company_id=company_id, profile_type="procurement",
+                              payable_account_id=accounts["2000"], inventory_account_id=accounts["1200"]))
+        db.commit()
+    done = client.post(f"/api/v1/purchase-orders/{order_id}/integrated-supplier-invoice", json=payload, headers=headers)
+    assert done.status_code == 200, done.text
+    assert done.json()["journal_id"]
+    assert done.json()["match_status"] == "matched"
