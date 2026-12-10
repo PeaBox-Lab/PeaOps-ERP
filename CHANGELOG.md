@@ -1,6 +1,16 @@
 
 # Changelog
 
+## Unreleased — Phase 2B frontend completion (HR edits/deletes, settings prefill, permission gating)
+### Fixed
+- Permission gating mirrors backend `authorize()` semantics: `admin:*` no longer satisfies `super_admin:*`, and domain-prefix matching (`data:view` implying `data:write`) is gone — read-only users no longer see Create/Action tabs they cannot use.
+- Settings forms (SMTP, SSO, PeaWork connection) now prefill from the loaded record instead of demo defaults, so saving can no longer overwrite production config with example values; secrets stay blank (backend preserves them).
+- API errors render FastAPI 422 validation arrays legibly (`field: message`) instead of `[object Object]`.
+- Dashboard reloads its KPIs when the active company changes (effect now depends on `companyId` and clears stale tiles first).
+
+### Added
+- DELETE support in the action framework (with confirmation) and Edit/Delete actions for HR resources: departments, designations, employees, attendance, leave balances, leave requests (delete), salary structures, expense claims, time entries (edit via project-aware path), payroll runs and payslips (delete). Sparse edit forms use opt-in checkboxes so untouched fields are never sent. Removed the spoofable `decided_by` fields from leave/claim approval forms (attribution now comes from the principal server-side).
+
 ## Unreleased — Phase 2B projects depth
 ### Added
 - Project milestones: `project_milestones` table (migration `20261205_0026`) with create/list/update/delete endpoints (achieved stamps `achieved_at`), tenant-scoped and audited; frontend Add-milestone action on the Projects page.

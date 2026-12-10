@@ -15,6 +15,8 @@ export type FieldSpec = {
   options?: Array<[string, string]>;
   optionsFrom?: { path: string | (() => string); value: string; label: string; filterKey?: string; filterValue?: string };
   asNumber?: boolean; min?: number; max?: number; step?: string;
+  /** Sparse-edit forms: an unticked checkbox means "leave unchanged" (skipped on submit). */
+  optional?: boolean;
 };
 export type LineSpec = { key: string; label: string; type?: 'text' | 'number' | 'select'; required?: boolean; def?: string; placeholder?: string; optionsFrom?: { path: string | (() => string); value: string; label: string; filterKey?: string; filterValue?: string }; asNumber?: boolean };
 export type FormSpec = {
@@ -77,8 +79,14 @@ function useLineRemoteOptions(columns: LineSpec[] | undefined) {
   return cache;
 }
 
-export default function SpecForm({ spec, resolvePath, recordId, initialRecord, onDone }: { spec: FormSpec; resolvePath: (recordId: string, values: Record<string, string>) => string; recordId?: boolean; initialRecord?: string; onDone: (msg: string) => void }) {
-  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(spec.fields.map(f => [f.key, f.def ?? (f.type === 'date' ? today() : f.type === 'checkbox' ? 'false' : '')])));
+export default function SpecForm({ spec, resolvePath, recordId, initialRecord, initialValues, onDone }: { spec: FormSpec; resolvePath: (recordId: string, values: Record<string, string>) => string; recordId?: boolean; initialRecord?: string; initialValues?: Record<string, unknown>; onDone: (msg: string) => void }) {
+  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(spec.fields.map(f => {
+    const seeded = initialValues?.[f.key];
+    if (seeded !== undefined && seeded !== null && seeded !== '') {
+      return [f.key, typeof seeded === 'object' ? JSON.stringify(seeded) : String(seeded)];
+    }
+    return [f.key, f.def ?? (f.type === 'date' ? today() : f.type === 'checkbox' ? 'false' : '')];
+  })));
   const [lineRows, setLineRows] = useState<Array<Record<string, string>>>(() => (spec.lines ? Array.from({ length: spec.lines.minRows ?? 1 }, () => Object.fromEntries(spec.lines!.columns.map(c => [c.key, c.def ?? '']))) : []));
   const [record, setRecord] = useState(initialRecord ?? '1');
   const [error, setError] = useState(''); const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
@@ -124,6 +132,7 @@ export default function SpecForm({ spec, resolvePath, recordId, initialRecord, o
       const payload: Record<string, unknown> = { company_id: CID() };
       for (const f of spec.fields) {
         const v = values[f.key];
+        if (f.type === 'checkbox' && f.optional && v === 'false') continue;
         if (f.required && !v.trim()) throw new Error(`${f.label} is required`);
         if (!v.trim() && !f.required) continue;
         if (f.type === 'number' || f.asNumber) payload[f.key] = num(v);

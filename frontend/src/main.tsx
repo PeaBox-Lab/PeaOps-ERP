@@ -14,13 +14,15 @@ import { CompanySwitcher } from './components/CompanySwitcher';
 const CID = () => loadSession()?.companyId ?? 1;
 
 /* ---------- generic endpoint page ---------- */
-type Action = { label: string; path: (v: string) => string; body?: string; method?: 'POST' | 'GET' | 'PATCH'; spec?: FormSpec; download?: string; query?: boolean; permission?: string };
+type Action = { label: string; path: (v: string, values?: Record<string, string>) => string; body?: string; method?: 'POST' | 'GET' | 'PATCH' | 'DELETE'; spec?: FormSpec; download?: string; query?: boolean; permission?: string };
 type PageCfg = {
   id: string; title: string; getPath?: string; empty?: string;
   post?: { label: string; path: string | ((values: Record<string, string>) => string); body?: string };
   form?: TypedFormKind;
   spec?: FormSpec;
   actions?: Action[]; note?: string; writePermission?: string; writePermissions?: string[];
+  /** Prefill the create form from the loaded view record (settings pages). */
+  prefill?: boolean;
 };
 type ModuleCfg = { id: string; label: string; icon: string; pages: PageCfg[] };
 
@@ -55,6 +57,7 @@ function EntityPage({ page, record }: { page: PageCfg; record?: string }) {
 
   const runAction = async () => {
     const a = action; if (!a) return; setError(''); setMsg('');
+    if (a.method === 'DELETE' && !window.confirm(`Delete this record? This cannot be undone.`)) return;
     try {
       const actionPath = a.path(actionValue);
       if (a.method === 'GET' && (a.download || /\.(pdf|xml|csv|xlsx|json)(\?|$)/i.test(actionPath))) {
@@ -64,7 +67,7 @@ function EntityPage({ page, record }: { page: PageCfg; record?: string }) {
         return;
       }
       const method = a.method ?? 'POST';
-      const r = await api(a.path(actionValue), { method, body: method === 'GET' ? undefined : (a.body ?? '{}') });
+      const r = await api(a.path(actionValue), { method, body: (method === 'GET' || method === 'DELETE') ? undefined : (a.body ?? '{}') });
       if (r && typeof r === 'object' && typeof (r as Record<string, unknown>).mailto === 'string') {
         const mailto = String((r as Record<string, unknown>).mailto);
         setMsg('SMTP not configured — opening your mail client…');
@@ -83,8 +86,8 @@ function EntityPage({ page, record }: { page: PageCfg; record?: string }) {
 
     {tab === 'view' && page.getPath && <section className="panel"><DataTable rows={rows} loading={loading} empty={page.empty} onRowClick={r => { if (r.id !== undefined) setActionValue(String(r.id)); }} /></section>}
     {tab === 'create' && page.form && <TypedForm kind={page.form} onDone={m => { setMsg(m); void load(); }} />}
-    {tab === 'create' && page.spec && !page.form && <SpecForm spec={page.spec} resolvePath={(_, values) => typeof page.post!.path === 'function' ? page.post!.path(values) : page.post!.path} onDone={m => { setMsg(m); void load(); }} />}
-    {tab === 'actions' && action && <section className="panel"><p className="eyebrow">ACTION</p><h2>{action.label}</h2><div className="formInline">{!action.spec && <Field label="Record ID" value={actionValue} onChange={setActionValue} />}<Select label="Action" value={String(actionIndex)} onChange={v => { const i = Number(v); setActionIdx(i); }} options={actions.map((a, i) => [String(i), a.label])} /></div>{action.spec ? <SpecForm key={`${action.label}:${actionValue}`} spec={action.spec} resolvePath={id => action.path(id)} recordId={true} initialRecord={actionValue} onDone={m => { setMsg(m); void load(); }} /> : <button className="primary" onClick={() => void runAction()}>Run</button>}</section>}
+    {tab === 'create' && page.spec && !page.form && <SpecForm key={page.prefill ? (rows ? 'prefilled' : 'waiting') : page.id} spec={page.spec} initialValues={page.prefill ? (rows?.[0] as Record<string, unknown> | undefined) : undefined} resolvePath={(_, values) => typeof page.post!.path === 'function' ? page.post!.path(values) : page.post!.path} onDone={m => { setMsg(m); void load(); }} />}
+    {tab === 'actions' && action && <section className="panel"><p className="eyebrow">ACTION</p><h2>{action.label}</h2><div className="formInline">{!action.spec && <Field label="Record ID" value={actionValue} onChange={setActionValue} />}<Select label="Action" value={String(actionIndex)} onChange={v => { const i = Number(v); setActionIdx(i); }} options={actions.map((a, i) => [String(i), a.label])} /></div>{action.spec ? <SpecForm key={`${action.label}:${actionValue}`} spec={action.spec} resolvePath={(id, values) => action.path(id, values)} recordId={true} initialRecord={actionValue} onDone={m => { setMsg(m); void load(); }} /> : <button className="primary" onClick={() => void runAction()}>Run</button>}</section>}
   </>);
 }
 
@@ -561,13 +564,29 @@ const M: ModuleCfg[] = [
       { key: 'name', label: 'Department name', required: true, def: 'Engineering' },
       { key: 'parent_department_id', label: 'Parent department (optional)', type: 'select', optionsFrom: { ...DEPARTMENT_SRC } },
       { key: 'active', label: 'Active', type: 'checkbox', def: 'true' },
-    ] }, empty: 'No departments yet.' },
+    ] }, actions: [
+      { label: 'Edit department', method: 'PATCH', permission: 'hr:write', path: id => `/hr/departments/${id}`, spec: { title: 'Edit department', method: 'PATCH', fields: [
+        { key: 'code', label: 'Code' },
+        { key: 'name', label: 'Department name' },
+        { key: 'parent_department_id', label: 'Parent department (optional)', type: 'select', optionsFrom: { ...DEPARTMENT_SRC } },
+        { key: 'active', label: 'Active', type: 'checkbox', optional: true },
+      ] } },
+      { label: 'Delete department', method: 'DELETE', permission: 'hr:write', path: id => `/hr/departments/${id}` },
+    ], empty: 'No departments yet.' },
     { id: 'hr-designations', title: 'Designations', getPath: '/hr/designations', post: { label: 'Create designation', path: '/hr/designations', body: '{}' }, writePermission: 'hr:write', spec: { title: 'New designation', fields: [
       { key: 'code', label: 'Code', required: true, def: 'SE' },
       { key: 'name', label: 'Title', required: true, def: 'Software Engineer' },
       { key: 'level', label: 'Level', def: 'individual_contributor' },
       { key: 'active', label: 'Active', type: 'checkbox', def: 'true' },
-    ] }, empty: 'No designations yet.' },
+    ] }, actions: [
+      { label: 'Edit designation', method: 'PATCH', permission: 'hr:write', path: id => `/hr/designations/${id}`, spec: { title: 'Edit designation', method: 'PATCH', fields: [
+        { key: 'code', label: 'Code' },
+        { key: 'name', label: 'Title' },
+        { key: 'level', label: 'Level' },
+        { key: 'active', label: 'Active', type: 'checkbox', optional: true },
+      ] } },
+      { label: 'Delete designation', method: 'DELETE', permission: 'hr:write', path: id => `/hr/designations/${id}` },
+    ], empty: 'No designations yet.' },
     { id: 'hr-employees', title: 'Employees', getPath: '/hr/employees', post: { label: 'Add employee', path: '/hr/employees', body: '{}' }, writePermission: 'hr:write', spec: { title: 'New employee', fields: [
       { key: 'employee_code', label: 'Employee code', required: true, def: 'EMP-0001' },
       { key: 'first_name', label: 'First name', required: true, def: 'Asha' },
@@ -583,7 +602,20 @@ const M: ModuleCfg[] = [
       { key: 'pf_applicable', label: 'PF applicable', type: 'checkbox', def: 'true' },
       { key: 'esi_applicable', label: 'ESI applicable', type: 'checkbox', def: 'false' },
       { key: 'status', label: 'Status', type: 'select', def: 'active', options: [['active', 'Active'], ['inactive', 'Inactive']] },
-    ] }, empty: 'No employees yet.' },
+    ] }, actions: [
+      { label: 'Edit employee', method: 'PATCH', permission: 'hr:write', path: id => `/hr/employees/${id}`, spec: { title: 'Edit employee', method: 'PATCH', fields: [
+        { key: 'first_name', label: 'First name' },
+        { key: 'last_name', label: 'Last name' },
+        { key: 'email', label: 'Email' },
+        { key: 'phone', label: 'Phone' },
+        { key: 'department_id', label: 'Department', type: 'select', asNumber: true, optionsFrom: { ...DEPARTMENT_SRC } },
+        { key: 'designation_id', label: 'Designation', type: 'select', asNumber: true, optionsFrom: { ...DESIGNATION_SRC } },
+        { key: 'status', label: 'Status', type: 'select', options: [['active', 'Active'], ['inactive', 'Inactive']] },
+        { key: 'pf_applicable', label: 'PF applicable', type: 'checkbox', optional: true },
+        { key: 'esi_applicable', label: 'ESI applicable', type: 'checkbox', optional: true },
+      ] } },
+      { label: 'Delete employee', method: 'DELETE', permission: 'hr:write', path: id => `/hr/employees/${id}` },
+    ], empty: 'No employees yet.' },
     { id: 'hr-attendance', title: 'Attendance', getPath: '/hr/attendance', post: { label: 'Mark attendance', path: '/hr/attendance', body: '{}' }, writePermission: 'hr:write', spec: { title: 'Mark attendance (upsert)', fields: [
       { key: 'employee_id', label: 'Employee', type: 'select', required: true, asNumber: true, optionsFrom: { ...EMPLOYEE_SRC } },
       { key: 'work_date', label: 'Work date', type: 'date', required: true, def: today() },
@@ -592,13 +624,29 @@ const M: ModuleCfg[] = [
       { key: 'check_in', label: 'Check in', def: '', placeholder: '09:00' },
       { key: 'check_out', label: 'Check out', def: '', placeholder: '18:00' },
       { key: 'notes', label: 'Notes', def: '' },
-    ] }, note: 'Marking the same employee and date again updates the row.', empty: 'No attendance recorded.' },
+    ] }, actions: [
+      { label: 'Edit attendance', method: 'PATCH', permission: 'hr:write', path: id => `/hr/attendance/${id}`, spec: { title: 'Edit attendance', method: 'PATCH', fields: [
+        { key: 'status', label: 'Status', type: 'select', options: [['present', 'Present'], ['absent', 'Absent'], ['half_day', 'Half day'], ['leave', 'Leave'], ['holiday', 'Holiday']] },
+        { key: 'hours', label: 'Hours', type: 'number', min: 0, max: 24, step: '0.25' },
+        { key: 'check_in', label: 'Check in', placeholder: '09:00' },
+        { key: 'check_out', label: 'Check out', placeholder: '18:00' },
+        { key: 'notes', label: 'Notes' },
+      ] } },
+      { label: 'Delete attendance', method: 'DELETE', permission: 'hr:write', path: id => `/hr/attendance/${id}` },
+    ], note: 'Marking the same employee and date again updates the row.', empty: 'No attendance recorded.' },
     { id: 'hr-leave-balances', title: 'Leave balances', getPath: '/hr/leave-balances', post: { label: 'Open leave balance', path: '/hr/leave-balances', body: '{}' }, writePermission: 'hr:write', spec: { title: 'Open leave balance', fields: [
       { key: 'employee_id', label: 'Employee', type: 'select', required: true, asNumber: true, optionsFrom: { ...EMPLOYEE_SRC } },
       { key: 'leave_type', label: 'Leave type', required: true, def: 'casual' },
       { key: 'year', label: 'Year', type: 'number', required: true, def: String(new Date().getFullYear()), min: 2000, max: 2100 },
       { key: 'opening_balance', label: 'Opening balance', type: 'number', required: true, def: '12', min: 0, step: '0.5' },
-    ] }, empty: 'No leave balances configured.' },
+    ] }, actions: [
+      { label: 'Edit leave balance', method: 'PATCH', permission: 'hr:write', path: id => `/hr/leave-balances/${id}`, spec: { title: 'Edit leave balance', method: 'PATCH', fields: [
+        { key: 'opening_balance', label: 'Opening balance', type: 'number', min: 0, step: '0.5' },
+        { key: 'used', label: 'Used', type: 'number', min: 0, step: '0.5' },
+        { key: 'balance', label: 'Balance', type: 'number', min: 0, step: '0.5' },
+      ] } },
+      { label: 'Delete leave balance', method: 'DELETE', permission: 'hr:write', path: id => `/hr/leave-balances/${id}` },
+    ], empty: 'No leave balances configured.' },
     { id: 'hr-leave-requests', title: 'Leave requests', getPath: '/hr/leave-requests', post: { label: 'Apply for leave', path: '/hr/leave-requests', body: '{}' }, writePermission: 'hr:write', spec: { title: 'Apply for leave', fields: [
       { key: 'employee_id', label: 'Employee', type: 'select', required: true, asNumber: true, optionsFrom: { ...EMPLOYEE_SRC } },
       { key: 'leave_type', label: 'Leave type', required: true, def: 'casual' },
@@ -607,8 +655,7 @@ const M: ModuleCfg[] = [
       { key: 'reason', label: 'Reason', def: '' },
     ] }, actions: [{ label: 'Approve / reject leave', path: id => `/hr/leave-requests/${id}/approve`, permission: 'hr:approve', spec: { title: 'Leave decision', fields: [
       { key: 'approved', label: 'Approve', type: 'checkbox', def: 'true' },
-      { key: 'decided_by', label: 'Decided by', def: 'manager' },
-    ] } }], note: 'Approval deducts the configured leave balance.', empty: 'No leave requests.' },
+    ] } }, { label: 'Delete leave request', method: 'DELETE', permission: 'hr:write', path: id => `/hr/leave-requests/${id}` }], note: 'Approval deducts the configured leave balance.', empty: 'No leave requests.' },
     { id: 'hr-salary-structures', title: 'Salary structures', getPath: '/hr/salary-structures', post: { label: 'Save salary structure', path: '/hr/salary-structures', body: '{}' }, writePermission: 'hr:write', spec: { title: 'Salary structure (PF/ESI/PT ready)', fields: [
       { key: 'employee_id', label: 'Employee', type: 'select', required: true, asNumber: true, optionsFrom: { ...EMPLOYEE_SRC } },
       { key: 'effective_from', label: 'Effective from', type: 'date', required: true, def: today() },
@@ -622,13 +669,27 @@ const M: ModuleCfg[] = [
       { key: 'professional_tax', label: 'Professional tax', type: 'number', def: '200', min: 0, step: 'any' },
       { key: 'income_tax', label: 'Income tax', type: 'number', def: '0', min: 0, step: 'any' },
       { key: 'active', label: 'Active', type: 'checkbox', def: 'true' },
-    ] }, empty: 'No salary structures yet.' },
+    ] }, actions: [
+      { label: 'Edit salary structure', method: 'PATCH', permission: 'hr:write', path: id => `/hr/salary-structures/${id}`, spec: { title: 'Edit salary structure', method: 'PATCH', fields: [
+        { key: 'basic', label: 'Basic', type: 'number', min: 0, step: 'any' },
+        { key: 'hra', label: 'HRA', type: 'number', min: 0, step: 'any' },
+        { key: 'conveyance', label: 'Conveyance', type: 'number', min: 0, step: 'any' },
+        { key: 'special_allowance', label: 'Special allowance', type: 'number', min: 0, step: 'any' },
+        { key: 'other_allowances', label: 'Other allowances', type: 'number', min: 0, step: 'any' },
+        { key: 'pf_applicable', label: 'PF applicable', type: 'checkbox', optional: true },
+        { key: 'esi_applicable', label: 'ESI applicable', type: 'checkbox', optional: true },
+        { key: 'professional_tax', label: 'Professional tax', type: 'number', min: 0, step: 'any' },
+        { key: 'income_tax', label: 'Income tax', type: 'number', min: 0, step: 'any' },
+        { key: 'active', label: 'Active', type: 'checkbox', optional: true },
+      ] } },
+      { label: 'Delete salary structure', method: 'DELETE', permission: 'hr:write', path: id => `/hr/salary-structures/${id}` },
+    ], empty: 'No salary structures yet.' },
     { id: 'hr-payroll-runs', title: 'Payroll runs', getPath: '/payroll/runs', post: { label: 'Generate payroll', path: '/payroll/runs', body: '{}' }, writePermission: 'payroll:run', spec: { title: 'Generate payroll', fields: [
       { key: 'period_start', label: 'Period start', type: 'date', required: true, def: today() },
       { key: 'period_end', label: 'Period end', type: 'date', required: true, def: today() },
       { key: 'period_label', label: 'Label (optional)', def: '', placeholder: '2026-11' },
-    ] }, note: 'Creates one payslip per active employee with a salary structure.', empty: 'No payroll runs yet.' },
-    { id: 'hr-payslips', title: 'Payslips', getPath: '/payroll/payslips', writePermission: 'data:view', actions: [{ label: 'View payslip detail', path: id => `/payroll/payslips/${id}`, method: 'GET' }], note: 'Select a row, then run the action to see PF/ESI/PT components.', empty: 'No payslips yet.' },
+    ] }, actions: [{ label: 'Delete payroll run', method: 'DELETE', permission: 'payroll:run', path: id => `/payroll/runs/${id}` }], note: 'Creates one payslip per active employee with a salary structure.', empty: 'No payroll runs yet.' },
+    { id: 'hr-payslips', title: 'Payslips', getPath: '/payroll/payslips', writePermission: 'data:view', actions: [{ label: 'View payslip detail', path: id => `/payroll/payslips/${id}`, method: 'GET' }, { label: 'Delete payslip', method: 'DELETE', permission: 'payroll:run', path: id => `/payroll/payslips/${id}` }], note: 'Select a row, then run the action to see PF/ESI/PT components.', empty: 'No payslips yet.' },
     { id: 'hr-expense-claims', title: 'Expense claims', getPath: '/hr/expense-claims', post: { label: 'Submit claim', path: '/hr/expense-claims', body: '{}' }, writePermission: 'hr:write', spec: { title: 'Expense claim', fields: [
       { key: 'employee_id', label: 'Employee', type: 'select', required: true, asNumber: true, optionsFrom: { ...EMPLOYEE_SRC } },
       { key: 'claim_date', label: 'Claim date', type: 'date', required: true, def: today() },
@@ -637,8 +698,12 @@ const M: ModuleCfg[] = [
       { key: 'description', label: 'Description', def: '' },
     ] }, actions: [{ label: 'Approve / reject claim', path: id => `/hr/expense-claims/${id}/approve`, permission: 'hr:approve', spec: { title: 'Claim decision', fields: [
       { key: 'approved', label: 'Approve', type: 'checkbox', def: 'true' },
-      { key: 'decided_by', label: 'Decided by', def: 'manager' },
-    ] } }], empty: 'No expense claims.' },
+    ] } }, { label: 'Edit claim', method: 'PATCH', permission: 'hr:write', path: id => `/hr/expense-claims/${id}`, spec: { title: 'Edit expense claim', method: 'PATCH', fields: [
+      { key: 'claim_date', label: 'Claim date', type: 'date' },
+      { key: 'category', label: 'Category' },
+      { key: 'amount', label: 'Amount', type: 'number', min: 0, step: 'any' },
+      { key: 'description', label: 'Description' },
+    ] } }, { label: 'Delete claim', method: 'DELETE', permission: 'hr:write', path: id => `/hr/expense-claims/${id}` }], empty: 'No expense claims.' },
     { id: 'hr-time-entries', title: 'Project timesheets', getPath: '/hr/time-entries', post: { label: 'Log time', path: values => `/projects/${values.project_id || '1'}/time-entries`, body: '{}' }, writePermission: 'data:write', spec: { title: 'Log project time', fields: [
       { key: 'project_id', label: 'Project', type: 'select', required: true, asNumber: true, optionsFrom: { ...PROJECT_SRC } },
       { key: 'employee_id', label: 'Employee (optional)', type: 'select', asNumber: true, optionsFrom: { ...EMPLOYEE_SRC } },
@@ -649,7 +714,16 @@ const M: ModuleCfg[] = [
       { key: 'billable', label: 'Billable', type: 'checkbox', def: 'true' },
       { key: 'hourly_rate', label: 'Hourly rate', type: 'number', def: '0', min: 0, step: 'any' },
       { key: 'hourly_cost', label: 'Hourly cost', type: 'number', def: '0', min: 0, step: 'any' },
-    ] }, note: 'Billable entries feed project revenue and profitability.', empty: 'No time entries yet.' },
+    ] }, actions: [{ label: 'Edit time entry', method: 'PATCH', permission: 'data:write', path: (id, values) => `/projects/${values?.project_id || '1'}/time-entries/${id}`, spec: { title: 'Edit time entry', method: 'PATCH', fields: [
+      { key: 'project_id', label: 'Project ID', type: 'number', required: true, min: 1 },
+      { key: 'work_date', label: 'Work date', type: 'date' },
+      { key: 'hours', label: 'Hours', type: 'number', min: 0, step: '0.25' },
+      { key: 'description', label: 'Work done' },
+      { key: 'billable', label: 'Billable', type: 'checkbox', optional: true },
+      { key: 'hourly_rate', label: 'Hourly rate', type: 'number', min: 0, step: 'any' },
+      { key: 'hourly_cost', label: 'Hourly cost', type: 'number', min: 0, step: 'any' },
+      { key: 'status', label: 'Status', type: 'select', options: [['recorded', 'Recorded'], ['invoiced', 'Invoiced']] },
+    ] } }], note: 'Billable entries feed project revenue and profitability.', empty: 'No time entries yet.' },
   ]},
   { id: 'maintenance', label: 'Maintenance & Assets', icon: '◕', pages: [
     { id: 'm-assets', title: 'Maintenance assets', getPath: '/maintenance-assets', post: { label: 'Register asset', path: '/maintenance-assets', body: '{}' }, spec: { title: 'Register asset', fields: [
@@ -709,7 +783,7 @@ const M: ModuleCfg[] = [
     ], transform: payload => ({ parameters: (() => { try { return JSON.parse(String(payload.parameters || '{}')); } catch { return {}; } })() }) }, note: 'Returns the report payload directly.' },
   ]},
   { id: 'admin', label: 'Administration', icon: '◘', pages: [
-    { id: 'smtp', title: 'Email / SMTP', getPath: '/admin/smtp-settings', post: { label: 'Save SMTP settings', path: '/admin/smtp-settings', body: '{}' }, spec: { title: 'SMTP / email settings', method: 'PUT', fields: [
+    { id: 'smtp', title: 'Email / SMTP', getPath: '/admin/smtp-settings', prefill: true, post: { label: 'Save SMTP settings', path: '/admin/smtp-settings', body: '{}' }, spec: { title: 'SMTP / email settings', method: 'PUT', fields: [
       { key: 'host', label: 'SMTP host', def: 'smtp.gmail.com', placeholder: 'smtp.gmail.com' },
       { key: 'port', label: 'Port', type: 'number', def: '587', min: 1, max: 65535 },
       { key: 'username', label: 'Username', def: '', placeholder: 'you@example.com' },
@@ -718,7 +792,7 @@ const M: ModuleCfg[] = [
       { key: 'use_tls', label: 'Use TLS', type: 'checkbox', def: 'true' },
       { key: 'active', label: 'Enable email sending', type: 'checkbox', def: 'true' },
     ] }, note: 'Configures outbound email for invoices, alerts and saved reports.' },
-    { id: 'sso', title: 'SSO / OIDC', getPath: '/admin/sso-settings', post: { label: 'Save SSO settings', path: '/admin/sso-settings', body: '{}' }, spec: { title: 'OIDC single sign-on', method: 'PUT', fields: [
+    { id: 'sso', title: 'SSO / OIDC', getPath: '/admin/sso-settings', prefill: true, post: { label: 'Save SSO settings', path: '/admin/sso-settings', body: '{}' }, spec: { title: 'OIDC single sign-on', method: 'PUT', fields: [
       { key: 'issuer', label: 'Issuer URL', def: '', placeholder: 'https://login.microsoftonline.com/<tenant>/v2.0' },
       { key: 'client_id', label: 'Client ID', def: '' },
       { key: 'client_secret', label: 'Client secret', type: 'password', def: '', placeholder: 'Leave blank to keep existing' },
@@ -751,7 +825,7 @@ const M: ModuleCfg[] = [
     ] } }], note: 'Copy the secret into your authenticator, then verify. Setup applies to your signed-in account.' },
   ]},
   { id: 'integrate', label: 'Integrations', icon: '⇄', pages: [
-    { id: 'pw-connection', title: 'PeaWork connection', getPath: '/integrations/peawork/connections', empty: 'No PeaWork connection configured.',
+    { id: 'pw-connection', title: 'PeaWork connection', getPath: '/integrations/peawork/connections', prefill: true, empty: 'No PeaWork connection configured.',
       post: { label: 'Save connection', path: '/integrations/peawork/connections' },
       spec: { title: 'PeaWork connection', fields: [
         { key: 'base_url', label: 'PeaWork base URL', required: true, def: 'https://hr.example.com' },
@@ -837,19 +911,18 @@ const M: ModuleCfg[] = [
 const MODULES = M;
 
 const hasPermission = (session: Session | null, permission: string): boolean => {
+  // Mirror backend authorize(): super_admin:* passes everything, admin:*
+  // passes everything except super_admin:*, otherwise exact or domain wildcard.
   if (!session) return false;
   const p = session.permissions ?? [];
-  return p.includes('admin:*') || p.includes('super_admin:*') || p.includes(permission) || p.some(x => x.startsWith(permission.split(':')[0] + ':'));
+  if (p.includes('super_admin:*')) return true;
+  if (permission === 'super_admin:*') return false;
+  return p.includes('admin:*') || p.includes(permission) || p.includes(permission.split(':')[0] + ':*');
 };
 // Action-level checks must be exact: hr:write must not imply hr:approve, for example.
-const hasExactPermission = (session: Session | null, permission: string): boolean => {
-  if (!session) return false;
-  const p = session.permissions ?? [];
-  return p.includes('admin:*') || p.includes('super_admin:*') || p.includes(permission)
-    || p.includes(permission.split(':')[0] + ':*');
-};
+const hasExactPermission = hasPermission;
 const moduleReadPermission = (id: string) => id === 'reports' ? 'reports:view' : id === 'admin' ? 'admin:*' : 'data:view';
-const canWrite = (session: Session | null) => hasPermission(session, 'data:write');
+const canWrite = (session: Session | null) => hasExactPermission(session, 'data:write');
 
 /* ---------- dashboard ---------- */
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
@@ -859,13 +932,14 @@ function Dashboard({ session }: { session: Session }) {
   const [ready, setReady] = useState<Record<string, string> | null>(null);
   const [errs, setErrs] = useState('');
   useEffect(() => {
+    setKpi(null); setSales(null); setErrs('');
     (async () => {
       try {
         const [k, sp, r] = await Promise.all([api<Record<string, string>>(`/reports/kpis?company_id=${CID()}`), api<Array<{ customer: string; invoice_count: number; sales: string; outstanding: string }>>(`/reports/sales-performance?company_id=${CID()}`), api<Record<string, string>>('/health/ready', {}, false)]);
         setKpi(k); setSales(sp); setReady(r);
       } catch (e) { setErrs(e instanceof Error ? e.message : 'Failed to load dashboard'); }
     })();
-  }, []);
+  }, [session.companyId]);
   const n = (v?: string) => Number(v ?? 0);
   const tiles = [
     { label: 'API status', value: String(ready?.status ?? '…'), detail: ready ? String(ready.database ?? '') : '', tone: ready?.status === 'ready' ? 'ok' : 'warn' },

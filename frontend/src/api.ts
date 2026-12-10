@@ -59,6 +59,20 @@ const expireToLogin = () => {
   window.location.hash = '';
 };
 
+function formatDetail(body: unknown): string | null {
+  const detail = (body as { detail?: unknown } | null)?.detail;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    return detail.map(d => {
+      const item = d as { loc?: unknown; msg?: unknown };
+      const loc = Array.isArray(item?.loc) ? item.loc.filter(x => x !== 'body').join('.') : '';
+      const msg = typeof item?.msg === 'string' ? item.msg : 'Invalid value';
+      return loc ? `${loc}: ${msg}` : msg;
+    }).join('; ');
+  }
+  return null;
+}
+
 async function authenticatedFetch(path: string, init: RequestInit = {}): Promise<Response> {
   let s = await ensureFresh(loadSession());
   if (!s) { expireToLogin(); throw new Error('Session expired — sign in again'); }
@@ -74,7 +88,7 @@ async function authenticatedFetch(path: string, init: RequestInit = {}): Promise
   }
   if (!res.ok) {
     let detail = `${res.status} ${res.statusText}`;
-    try { const b = await res.json() as { detail?: string }; if (b?.detail) detail = String(b.detail); } catch { /* non-JSON error */ }
+    try { const b = await res.json(); const formatted = formatDetail(b); if (formatted) detail = formatted; } catch { /* non-JSON error */ }
     if (res.status === 401) expireToLogin();
     throw new Error(detail);
   }
@@ -86,7 +100,7 @@ async function request<T>(path: string, init: RequestInit = {}, auth = true): Pr
     const res = await fetch(`${API}${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...(init.headers || {}) } });
     if (!res.ok) {
       let detail = `${res.status} ${res.statusText}`;
-      try { const b = await res.json() as { detail?: string }; if (b?.detail) detail = String(b.detail); } catch { /* ignore */ }
+      try { const b = await res.json(); const formatted = formatDetail(b); if (formatted) detail = formatted; } catch { /* ignore */ }
       throw new Error(detail);
     }
     if (res.status === 204) return undefined as T;

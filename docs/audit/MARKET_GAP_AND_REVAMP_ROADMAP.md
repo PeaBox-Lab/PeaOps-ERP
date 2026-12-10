@@ -304,6 +304,15 @@ mutations and payroll-run deletion now audited. Suite at 199 tests.
 profitability (`budget`, `cost_pct_of_budget`, `revenue_pct_of_budget`,
 `budget_exceeded`), and billable-time → invoice-draft endpoint with
 entry→invoice linkage (`invoice_id`, recorded → invoiced). Suite at 202 tests.
+
+**Done later 2026-12-10 (frontend completion):** DELETE actions with
+confirmation, HR edit/delete actions for all flat HR resources plus
+payroll-run/payslip deletes (backend PATCH/DELETE surface from the
+uniformity pass), settings-form prefill from GET records, backend-mirroring
+permission checks, 422 detail formatting, dashboard company-switch reload.
+Nested time-entry delete remains API-only (path needs project id; edit works
+via a project-id spec field). Verified by tsc, production build, and
+Playwright test listing (8 tests parse; live run still needs the seeded stack).
 1. Sweep legacy `routes.py`: per-endpoint `require_permission` +
    `require_company_access`/`entity_for_company` on every route; validate
    every foreign ID against the company (BOM, maintenance, treasury,
