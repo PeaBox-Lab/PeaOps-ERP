@@ -149,3 +149,90 @@ def test_payroll_generation_and_project_profitability():
     assert profit.status_code == 200, profit.text
     assert float(profit.json()["revenue"]) == 12000
     assert float(profit.json()["margin"]) == 7200
+
+
+def test_approver_attribution_comes_from_principal_not_client():
+    """Regression (2026-12-10 audit): approve endpoints stored the
+    client-supplied decided_by string, letting an approver attribute the
+    decision to anyone (or 'system'). Attribution must be the authenticated
+    principal."""
+    a_id, suffix_a = _seed_company("ATTR")
+    headers = _auth(a_id)
+    with SessionLocal() as db:
+        admin_user = db.query(User).filter(User.company_id == a_id, User.username == "admin").one()
+        admin_id = admin_user.id
+
+    employee = client.post("/api/v1/hr/employees", json={
+        "company_id": a_id, "employee_code": f"EMP-{suffix_a}", "first_name": "Meera",
+        "joining_date": str(date.today()),
+    }, headers=headers)
+    assert employee.status_code == 200, employee.text
+    client.post("/api/v1/hr/leave-balances", json={
+        "company_id": a_id, "employee_id": employee.json()["id"], "leave_type": "casual",
+        "year": date.today().year, "opening_balance": 12,
+    }, headers=headers)
+    leave = client.post("/api/v1/hr/leave-requests", json={
+        "company_id": a_id, "employee_id": employee.json()["id"], "leave_type": "casual",
+        "from_date": "2026-12-01", "to_date": "2026-12-02", "reason": "Personal",
+    }, headers=headers)
+    assert leave.status_code == 200, leave.text
+
+    approve = client.post(f"/api/v1/hr/leave-requests/{leave.json()['id']}/approve",
+                          json={"approved": True, "decided_by": "someone-else"}, headers=headers)
+    assert approve.status_code == 200, approve.text
+    assert approve.json()["approved_by"] == str(admin_id)
+
+    claim = client.post("/api/v1/hr/expense-claims", json={
+        "company_id": a_id, "employee_id": employee.json()["id"], "title": "Travel",
+        "category": "travel", "amount": "500", "claim_date": "2026-12-01",
+    }, headers=headers)
+    assert claim.status_code == 200, claim.text
+    approve_claim = client.post(f"/api/v1/hr/expense-claims/{claim.json()['id']}/approve",
+                                json={"approved": True, "decided_by": "someone-else"}, headers=headers)
+    assert approve_claim.status_code == 200, approve_claim.text
+    assert approve_claim.json()["approved_by"] == str(admin_id)
+
+
+def test_sensitive_hr_reads_require_hr_or_payroll_view():
+    """Regression (2026-12-10 audit): employee PAN/UAN and all compensation
+    data were readable by any data:view holder. Sensitive HR reads now
+    require hr:view (employees, expense claims) or payroll:view (salary
+    structures, payroll runs, payslips)."""
+    a_id, suffix_a = _seed_company("HRVIEW")
+    admin_headers = _auth(a_id)
+    employee = client.post("/api/v1/hr/employees", json={
+        "company_id": a_id, "employee_code": f"EMP-{suffix_a}", "first_name": "Kiran",
+        "joining_date": str(date.today()), "pan": "ABCDE1234F", "uan": "100000000001",
+    }, headers=admin_headers)
+    assert employee.status_code == 200, employee.text
+
+    def _login_as(username, permissions, role_code):
+        with SessionLocal() as db:
+            role = Role(company_id=a_id, code=role_code, name=role_code, system_role=True)
+            db.add(role); db.flush()
+            for perm in permissions:
+                db.add(RolePermission(role_id=role.id, permission=perm))
+            user = User(company_id=a_id, username=username, display_name=username,
+                        password_hash=hash_password(PASSWORD))
+            db.add(user); db.flush()
+            db.add(UserRole(user_id=user.id, role_id=role.id))
+            db.commit()
+        r = client.post("/api/v1/auth/login", json={"company_id": a_id, "username": username, "password": PASSWORD})
+        assert r.status_code == 200, r.text
+        return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+    viewer = _login_as("viewer", ("data:view",), "hr_viewer")
+    hr_viewer = _login_as("hrviewer", ("data:view", "hr:view", "payroll:view"), "hr_inspector")
+
+    # Generic viewer: operational reference data stays readable...
+    assert client.get(f"/api/v1/hr/departments?company_id={a_id}", headers=viewer).status_code == 200
+    # ...but PII and compensation do not.
+    assert client.get(f"/api/v1/hr/employees?company_id={a_id}", headers=viewer).status_code == 403
+    assert client.get(f"/api/v1/hr/salary-structures?company_id={a_id}", headers=viewer).status_code == 403
+    assert client.get(f"/api/v1/payroll/runs?company_id={a_id}", headers=viewer).status_code == 403
+    assert client.get(f"/api/v1/payroll/payslips?company_id={a_id}", headers=viewer).status_code == 403
+    assert client.get(f"/api/v1/hr/expense-claims?company_id={a_id}", headers=viewer).status_code == 403
+
+    assert client.get(f"/api/v1/hr/employees?company_id={a_id}", headers=hr_viewer).status_code == 200
+    assert client.get(f"/api/v1/hr/salary-structures?company_id={a_id}", headers=hr_viewer).status_code == 200
+    assert client.get(f"/api/v1/payroll/runs?company_id={a_id}", headers=hr_viewer).status_code == 200

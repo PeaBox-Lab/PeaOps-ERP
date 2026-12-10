@@ -193,3 +193,115 @@ def test_platform_permissions_are_not_inherited_by_company_admins():
                           headers=_auth(super_id))
     assert allowed.status_code == 400, allowed.text
     assert "Unsupported entity" in allowed.json()["detail"]
+
+
+def test_role_creation_cannot_escalate_beyond_actor():
+    company_id, _ = _seed_company("ROLESC", perms=("admin:roles", "data:view", "data:write"))
+    headers = _auth(company_id)
+
+    def create(code, permissions):
+        return client.post("/api/v1/admin/roles", json={
+            "company_id": company_id, "code": code, "name": code, "permissions": permissions,
+        }, headers=headers)
+
+    assert create("esc1", ["super_admin:*"]).status_code == 403
+    assert create("esc2", ["admin:*"]).status_code == 403
+    assert create("esc3", ["finance:post"]).status_code == 403
+    assert create("esc4", ["bogus:perm"]).status_code == 409
+    assert create("ok1", ["data:view"]).status_code == 200
+
+
+def test_password_change_revokes_other_sessions_only():
+    company_id, _ = _seed_company("PWREV")
+    first = client.post("/api/v1/auth/login", json={"company_id": company_id, "username": "admin", "password": PASSWORD})
+    second = client.post("/api/v1/auth/login", json={"company_id": company_id, "username": "admin", "password": PASSWORD})
+    assert first.status_code == 200 and second.status_code == 200, first.text
+    h_first = {"Authorization": f"Bearer {first.json()['access_token']}"}
+
+    changed = client.post("/api/v1/auth/change-password", json={
+        "company_id": company_id, "username": "admin",
+        "current_password": PASSWORD, "new_password": "Admin@123457",
+    }, headers=h_first)
+    assert changed.status_code == 200, changed.text
+
+    # The other session is revoked: its refresh token no longer works.
+    assert client.post("/api/v1/auth/refresh", json={"refresh_token": second.json()["refresh_token"]}).status_code == 401
+    # The session that proved knowledge of the old password stays usable.
+    assert client.get("/api/v1/me/companies", headers=h_first).status_code == 200
+    # And the new password authenticates.
+    assert client.post("/api/v1/auth/login", json={
+        "company_id": company_id, "username": "admin", "password": "Admin@123457"}).status_code == 200
+
+
+def test_dsr_delete_revokes_sessions():
+    with SessionLocal() as db:
+        victim_company = Company(code=f"DSR-{uuid.uuid4().hex[:6]}", name="DSR victim", base_currency="INR")
+        db.add(victim_company); db.flush()
+        role = Role(company_id=victim_company.id, code="viewer", name="Viewer", system_role=True)
+        db.add(role); db.flush()
+        db.add(RolePermission(role_id=role.id, permission="data:view"))
+        victim = User(company_id=victim_company.id, username="victim", display_name="Victim",
+                      password_hash=hash_password(PASSWORD))
+        db.add(victim); db.flush()
+        db.add(UserRole(user_id=victim.id, role_id=role.id))
+        db.commit()
+        victim_company_id = victim_company.id
+
+    super_id, _ = _seed_company("DSRSUP", perms=("super_admin:*",))
+    login = client.post("/api/v1/auth/login", json={
+        "company_id": victim_company_id, "username": "victim", "password": PASSWORD})
+    assert login.status_code == 200, login.text
+    h_victim = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    assert client.get("/api/v1/me/companies", headers=h_victim).status_code == 200
+
+    deleted = client.post("/api/v1/dsr/delete", params={"company_id": victim_company_id, "username": "victim"},
+                          headers=_auth(super_id))
+    assert deleted.status_code == 200, deleted.text
+    assert client.get("/api/v1/me/companies", headers=h_victim).status_code == 401
+    # Middleware-protected data routes must also refuse the disabled user,
+    # not just endpoints that check active themselves.
+    assert client.get(f"/api/v1/items?company_id={victim_company_id}", headers=h_victim).status_code == 401
+    assert client.post("/api/v1/auth/refresh", json={"refresh_token": login.json()["refresh_token"]}).status_code == 401
+
+
+def _enroll_mfa(company_id: int):
+    headers = _auth(company_id)
+    secret = client.get("/api/v1/auth/mfa/setup", headers=headers).json()["secret"]
+    assert client.post("/api/v1/auth/mfa/verify", params={"code": totp_code(secret)}, headers=headers).status_code == 200
+    login = client.post("/api/v1/auth/login", json={
+        "company_id": company_id, "username": "admin", "password": PASSWORD, "mfa_code": totp_code(secret)})
+    assert login.status_code == 200, login.text
+    return secret, login
+
+
+def test_mfa_reset_requires_password_or_refresh_token():
+    company_id, _ = _seed_company("MFARESET")
+    secret, login = _enroll_mfa(company_id)
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    # A bare stolen access token is not enough to disable MFA.
+    assert client.post("/api/v1/auth/mfa/reset", headers=headers).status_code == 401
+    # MFA is still enforced afterwards.
+    assert client.post("/api/v1/auth/login", json={
+        "company_id": company_id, "username": "admin", "password": PASSWORD}).status_code == 401
+
+    # Re-authenticating with the account password authorizes the reset.
+    reset = client.post("/api/v1/auth/mfa/reset", params={"current_password": PASSWORD}, headers=headers)
+    assert reset.status_code == 200, reset.text
+    assert client.post("/api/v1/auth/login", json={
+        "company_id": company_id, "username": "admin", "password": PASSWORD}).status_code == 200
+
+
+def test_mfa_failures_count_toward_lockout():
+    company_id, _ = _seed_company("MFALOCK")
+    secret, _login = _enroll_mfa(company_id)
+
+    for _ in range(5):
+        r = client.post("/api/v1/auth/login", json={
+            "company_id": company_id, "username": "admin", "password": PASSWORD, "mfa_code": "000000"})
+        assert r.status_code == 401, r.text
+
+    # Even the correct code is refused while the account is locked.
+    r = client.post("/api/v1/auth/login", json={
+        "company_id": company_id, "username": "admin", "password": PASSWORD, "mfa_code": totp_code(secret)})
+    assert r.status_code == 401, r.text

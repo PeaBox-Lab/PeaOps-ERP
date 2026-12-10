@@ -164,7 +164,7 @@ def delete_designation(designation_id: int, db: Session = Depends(get_db),
 # ---- Employees ----
 @router.get("/hr/employees")
 def list_employees(company_id: int, status: str | None = None, db: Session = Depends(get_db),
-                   principal=Depends(require_permission("data:view"))):
+                   principal=Depends(require_permission("hr:view"))):
     require_company_access(principal, company_id)
     q = select(Employee).where(Employee.company_id == company_id)
     if status:
@@ -345,7 +345,7 @@ def approve_leave(request_id: int, data: LeaveDecision, db: Session = Depends(ge
         obj.status = "approved"
     else:
         obj.status = "rejected"
-    obj.approved_by = data.decided_by
+    obj.approved_by = str(principal["sub"])
     obj.decided_at = utcnow()
     _commit(db); db.refresh(obj)
     return _dict(obj, LEAVE_REQUEST_FIELDS)
@@ -353,7 +353,7 @@ def approve_leave(request_id: int, data: LeaveDecision, db: Session = Depends(ge
 
 # ---- Salary structures and payroll ----
 @router.get("/hr/salary-structures")
-def list_salary_structures(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+def list_salary_structures(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("payroll:view"))):
     require_company_access(principal, company_id)
     rows = db.scalars(select(SalaryStructure).where(SalaryStructure.company_id == company_id).order_by(SalaryStructure.employee_id)).all()
     return [_dict(row, SALARY_FIELDS) for row in rows]
@@ -393,7 +393,7 @@ def delete_salary_structure(structure_id: int, db: Session = Depends(get_db),
 
 
 @router.get("/payroll/runs")
-def list_payroll_runs(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+def list_payroll_runs(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("payroll:view"))):
     require_company_access(principal, company_id)
     rows = db.scalars(select(PayrollRun).where(PayrollRun.company_id == company_id).order_by(PayrollRun.generated_at.desc())).all()
     return [_dict(row, ("id", "company_id", "period_start", "period_end", "period_label", "status",
@@ -446,7 +446,7 @@ def generate_payroll(data: PayrollRunCreate, db: Session = Depends(get_db), prin
 
 
 @router.get("/payroll/runs/{run_id}/payslips")
-def list_payslips(run_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+def list_payslips(run_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("payroll:view"))):
     run = entity_for_company(db, PayrollRun, run_id, principal, "Payroll run")
     rows = db.scalars(select(Payslip).where(Payslip.company_id == run.company_id,
                                             Payslip.payroll_run_id == run.id).order_by(Payslip.employee_id)).all()
@@ -456,7 +456,7 @@ def list_payslips(run_id: int, db: Session = Depends(get_db), principal=Depends(
 
 @router.get("/payroll/payslips")
 def list_company_payslips(company_id: int, run_id: int | None = None, db: Session = Depends(get_db),
-                          principal=Depends(require_permission("data:view"))):
+                          principal=Depends(require_permission("payroll:view"))):
     require_company_access(principal, company_id)
     q = select(Payslip).where(Payslip.company_id == company_id)
     if run_id is not None:
@@ -470,7 +470,7 @@ def list_company_payslips(company_id: int, run_id: int | None = None, db: Sessio
 
 
 @router.get("/payroll/payslips/{payslip_id}")
-def get_payslip(payslip_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+def get_payslip(payslip_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("payroll:view"))):
     obj = entity_for_company(db, Payslip, payslip_id, principal, "Payslip")
     result = _dict(obj, ("id", "company_id", "payroll_run_id", "employee_id", "period_label", "basic",
                          "hra", "conveyance", "special_allowance", "other_allowances", "gross",
@@ -500,7 +500,7 @@ def delete_payroll_run(run_id: int, db: Session = Depends(get_db),
 # ---- Expense claims ----
 @router.get("/hr/expense-claims")
 def list_expense_claims(company_id: int, status: str | None = None, db: Session = Depends(get_db),
-                        principal=Depends(require_permission("data:view"))):
+                        principal=Depends(require_permission("hr:view"))):
     require_company_access(principal, company_id)
     q = select(ExpenseClaim).where(ExpenseClaim.company_id == company_id)
     if status:
@@ -545,7 +545,7 @@ def approve_expense_claim(claim_id: int, data: ExpenseClaimDecision, db: Session
     if obj.status != "pending":
         raise HTTPException(409, "Expense claim is not pending")
     obj.status = "approved" if data.approved else "rejected"
-    obj.approved_by = data.decided_by
+    obj.approved_by = str(principal["sub"])
     obj.approved_at = utcnow()
     _commit(db); db.refresh(obj)
     return _dict(obj, CLAIM_FIELDS)

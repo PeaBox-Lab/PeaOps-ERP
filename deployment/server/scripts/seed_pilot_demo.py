@@ -1,7 +1,7 @@
 """Seed a holding-company demo (two subsidiaries under one group). Idempotent."""
 import os
 from app.core.db import SessionLocal
-from app.domain.models import Company, Party, User, Role, RolePermission, UserRole, Item, Warehouse, NumberSequence, SmtpSetting, Account, FiscalPeriod, PostingProfile, Group, GroupCompany, GroupMember
+from app.domain.models import Company, Party, User, Role, RolePermission, UserRole, Item, Warehouse, NumberSequence, SmtpSetting, Account, FiscalPeriod, PostingProfile, Group, GroupCompany, GroupMember, PipelineStage
 from app.security.rules import hash_password
 from datetime import date
 
@@ -88,6 +88,14 @@ with SessionLocal() as db:
                     db.add(Item(company_id=c.id, sku=sku, name=name, unit="EA"))
             if not db.query(Warehouse).filter(Warehouse.company_id == c.id).first():
                 db.add(Warehouse(company_id=c.id, code="MAIN", name="Main warehouse"))
+            if not db.query(PipelineStage).filter(PipelineStage.company_id == c.id).first():
+                for idx, (s_code, s_name, s_prob, s_won, s_lost) in enumerate([
+                    ("prospecting", "Prospecting", 10, False, False), ("qualified", "Qualified", 25, False, False),
+                    ("proposal", "Proposal", 50, False, False), ("negotiation", "Negotiation", 75, False, False),
+                    ("won", "Won", 100, True, False), ("lost", "Lost", 0, False, True),
+                ], start=1):
+                    db.add(PipelineStage(company_id=c.id, code=s_code, name=s_name, sort_order=idx,
+                                         default_probability=s_prob, is_won=s_won, is_lost=s_lost))
             _ensure_coa_and_profile(db, c.id)
         if not db.query(SmtpSetting).first():
             db.add(SmtpSetting(host="", port=587, username="", password="", from_address="", use_tls=True, active=False))

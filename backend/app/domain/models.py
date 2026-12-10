@@ -1030,6 +1030,8 @@ class Opportunity(Base):
     expected_close: Mapped[date | None] = mapped_column(Date, nullable=True)
     pipeline_stage_id: Mapped[int | None] = mapped_column(
         ForeignKey("pipeline_stages.id", ondelete="SET NULL"), nullable=True, index=True)
+    stage: Mapped[str] = mapped_column(String(40), default="prospecting")
+    probability: Mapped[int] = mapped_column(Integer(), default=10)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 

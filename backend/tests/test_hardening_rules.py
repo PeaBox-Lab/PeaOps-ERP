@@ -49,3 +49,23 @@ def test_pending_record_cannot_authorize():
 def test_cross_company_approval_rejected():
  from app.security.sod import require_approved_record
  with pytest.raises(PermissionError,match='different company'):require_approved_record(_Approval(company_id=2),1,'journal_entry','7','journal_post')
+
+def test_role_permission_catalog_rejects_unknown():
+ with pytest.raises(ValueError,match='Unknown permission'):validate_role_permissions(['bogus:perm'])
+ with pytest.raises(ValueError,match='Unknown permission'):validate_role_permissions(['finance:fly'])
+
+def test_role_grant_cannot_exceed_actor_permissions():
+ # Platform permissions are only grantable by platform super admins.
+ with pytest.raises(PermissionError):validate_role_permissions(['super_admin:*'],actor_permissions={'admin:*'})
+ with pytest.raises(PermissionError):validate_role_permissions(['admin:*'],actor_permissions={'admin:*'})
+ # A limited admin cannot grant permissions it does not itself hold.
+ with pytest.raises(PermissionError):validate_role_permissions(['finance:post'],actor_permissions={'admin:roles','data:view'})
+ with pytest.raises(PermissionError):validate_role_permissions(['data:write'],actor_permissions={'data:view'})
+ # Domain wildcards cannot be minted from exact permissions.
+ with pytest.raises(PermissionError):validate_role_permissions(['finance:*'],actor_permissions={'finance:post'})
+
+def test_role_grant_within_actor_permissions_allowed():
+ assert validate_role_permissions(['data:view'],actor_permissions={'admin:roles','data:view'}) is True
+ assert validate_role_permissions(['finance:post'],actor_permissions={'admin:*'}) is True
+ assert validate_role_permissions(['super_admin:*'],actor_permissions={'super_admin:*'}) is True
+ assert validate_role_permissions(['finance:*'],actor_permissions={'finance:*'}) is True

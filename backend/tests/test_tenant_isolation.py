@@ -100,8 +100,12 @@ def test_super_admin_cross_tenant_and_legitimate_company_switch():
     assert r.status_code == 200, r.text
     assert r.json()["company_id"] == other_id
 
-    # ...but not into a company outside the group.
-    r = client.post("/api/v1/auth/switch-company", json={"company_id": out_id}, headers=h_home)
+    # ...switching revokes the previous company's session...
+    assert client.get("/api/v1/me/companies", headers=h_home).status_code == 401
+
+    # ...and the new company's token cannot switch outside accessible companies.
+    h_switched = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    r = client.post("/api/v1/auth/switch-company", json={"company_id": out_id}, headers=h_switched)
     assert r.status_code == 403, r.text
 
 

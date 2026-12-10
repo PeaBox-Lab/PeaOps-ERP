@@ -1328,25 +1328,127 @@ def depreciate_asset(asset_id: int, months: int = 1, db: Session = Depends(get_d
     db.commit(); db.refresh(a)
     return a
 
+DEFAULT_PIPELINE_STAGES = [
+    ("prospecting", "Prospecting", 10, False, False),
+    ("qualified", "Qualified", 25, False, False),
+    ("proposal", "Proposal", 50, False, False),
+    ("negotiation", "Negotiation", 75, False, False),
+    ("won", "Won", 100, True, False),
+    ("lost", "Lost", 0, False, True),
+]
+
+
+def _seed_default_pipeline_stages(db: Session, company_id: int) -> None:
+    if db.query(PipelineStage).filter(PipelineStage.company_id == company_id).first():
+        return
+    for idx, (code, name, probability, is_won, is_lost) in enumerate(DEFAULT_PIPELINE_STAGES, start=1):
+        db.add(PipelineStage(company_id=company_id, code=code, name=name, sort_order=idx,
+                             default_probability=probability, is_won=is_won, is_lost=is_lost))
+
+
+def _resolve_opportunity_stage(db: Session, company_id: int, stage: str | None,
+                               probability: int | None, pipeline_stage_id: int | None):
+    """Resolve (stage_code, probability, pipeline_stage_id) for an opportunity.
+
+    An explicit pipeline stage supplies defaults; an explicit stage code is
+    linked back to the company's stage with that code when one exists.
+    """
+    stage_obj = None
+    if pipeline_stage_id is not None:
+        stage_obj = db.get(PipelineStage, pipeline_stage_id)
+        if not stage_obj or stage_obj.company_id != company_id:
+            raise HTTPException(404, "Pipeline stage not found for company")
+    elif stage:
+        stage_obj = db.scalar(select(PipelineStage).where(
+            PipelineStage.company_id == company_id, PipelineStage.code == stage))
+    resolved_stage = stage or (stage_obj.code if stage_obj else "prospecting")
+    resolved_probability = probability if probability is not None else (
+        stage_obj.default_probability if stage_obj else 10)
+    if not 0 <= int(resolved_probability) <= 100:
+        raise HTTPException(400, "Probability must be between 0 and 100")
+    return resolved_stage, int(resolved_probability), (stage_obj.id if stage_obj else pipeline_stage_id)
+
+
 @router.get("/leads")
-def list_leads(company_id: int, db: Session = Depends(get_db)):
+def list_leads(company_id: int, db: Session = Depends(get_db),
+               principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     return db.scalars(select(Lead).where(Lead.company_id == company_id).order_by(Lead.created_at.desc())).all()
 
 @router.post("/leads")
-def create_lead(company_id: int, name: str, email: str | None = None, phone: str | None = None, source: str = "", owner: str = "system", db: Session = Depends(get_db)):
+def create_lead(company_id: int, name: str, email: str | None = None, phone: str | None = None, source: str = "", owner: str = "system", db: Session = Depends(get_db),
+                principal=Depends(require_permission("sales:write"))):
+    require_company_access(principal, company_id)
     l = Lead(company_id=company_id, name=name, email=email, phone=phone, source=source, owner=owner)
     db.add(l); db.commit(); db.refresh(l)
     return l
 
+@router.post("/leads/{lead_id}/convert")
+def convert_lead(lead_id: int, party_type: str = "customer", db: Session = Depends(get_db),
+                 principal=Depends(require_permission("sales:write"))):
+    """Convert a lead into a party (customer/supplier). Idempotent: the party
+    code is derived from the lead id, so re-converting returns the same party."""
+    if party_type not in {"customer", "supplier"}:
+        raise HTTPException(400, "party_type must be customer or supplier")
+    lead = db.get(Lead, lead_id)
+    if not lead:
+        raise HTTPException(404, "Lead not found")
+    require_company_access(principal, lead.company_id)
+    code = f"L{lead.id}"[:30]
+    party = db.scalar(select(Party).where(Party.company_id == lead.company_id, Party.code == code))
+    already = party is not None
+    if not party:
+        party = Party(company_id=lead.company_id, party_type=party_type, code=code, name=lead.name)
+        db.add(party); db.flush()
+    if lead.status != "converted":
+        lead.status = "converted"
+    db.commit(); db.refresh(party)
+    return {"id": party.id, "company_id": party.company_id, "party_type": party.party_type,
+            "code": party.code, "name": party.name, "gstin": party.gstin, "address": party.address,
+            "credit_limit": str(party.credit_limit), "active": party.active,
+            "lead_id": lead.id, "already_converted": already}
+
 @router.get("/opportunities")
-def list_opportunities(company_id: int, db: Session = Depends(get_db)):
+def list_opportunities(company_id: int, db: Session = Depends(get_db),
+                       principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
     return db.scalars(select(Opportunity).where(Opportunity.company_id == company_id).order_by(Opportunity.created_at.desc())).all()
 
 @router.post("/opportunities")
-def create_opportunity(company_id: int, title: str, amount: Decimal = Decimal("0"), stage: str = "prospecting", probability: int = 10, customer_id: int | None = None, db: Session = Depends(get_db)):
-    o = Opportunity(company_id=company_id, title=title, amount=amount, stage=stage, probability=probability, customer_id=customer_id)
+def create_opportunity(company_id: int, title: str, amount: Decimal = Decimal("0"), stage: str | None = None, probability: int | None = None, customer_id: int | None = None,
+                       pipeline_stage_id: int | None = None, expected_close: date | None = None, db: Session = Depends(get_db),
+                       principal=Depends(require_permission("sales:write"))):
+    require_company_access(principal, company_id)
+    if customer_id is not None:
+        customer = db.get(Party, customer_id)
+        if not customer or customer.company_id != company_id:
+            raise HTTPException(404, "Customer not found for company")
+    resolved_stage, resolved_probability, resolved_stage_id = _resolve_opportunity_stage(
+        db, company_id, stage, probability, pipeline_stage_id)
+    o = Opportunity(company_id=company_id, title=title, amount=amount, stage=resolved_stage,
+                    probability=resolved_probability, pipeline_stage_id=resolved_stage_id,
+                    customer_id=customer_id, expected_close=expected_close)
     db.add(o); db.commit(); db.refresh(o)
     return o
+
+@router.patch("/opportunities/{opp_id}")
+def update_opportunity(opp_id: int, stage: str | None = None, probability: int | None = None,
+                       pipeline_stage_id: int | None = None, amount: Decimal | None = None,
+                       title: str | None = None, expected_close: date | None = None,
+                       db: Session = Depends(get_db), principal=Depends(require_permission("sales:write"))):
+    opp = db.get(Opportunity, opp_id)
+    if not opp:
+        raise HTTPException(404, "Opportunity not found")
+    require_company_access(principal, opp.company_id)
+    if pipeline_stage_id is not None or stage is not None or probability is not None:
+        resolved_stage, resolved_probability, resolved_stage_id = _resolve_opportunity_stage(
+            db, opp.company_id, stage, probability, pipeline_stage_id)
+        opp.stage = resolved_stage; opp.probability = resolved_probability; opp.pipeline_stage_id = resolved_stage_id
+    if amount is not None: opp.amount = amount
+    if title is not None: opp.title = title
+    if expected_close is not None: opp.expected_close = expected_close
+    db.commit(); db.refresh(opp)
+    return opp
 
 
 @router.get("/pipeline-stages")
@@ -1409,11 +1511,14 @@ def login(data:LoginRequest,db:Session=Depends(get_db)):
             if user.failed_login_count>=5:user.locked_until=now+timedelta(minutes=15)
         db.add(SecurityEvent(company_id=data.company_id,event_type="login",username=data.username,outcome="denied",details="invalid credentials or locked account"));db.commit()
         raise HTTPException(401,"Invalid credentials or account unavailable")
-    user.failed_login_count=0;user.locked_until=None;user.last_login_at=now
     if user.mfa_enabled:
         if not data.mfa_code or not user.mfa_secret or not verify_totp(user.mfa_secret, data.mfa_code):
+            # Failed MFA attempts count toward the same lockout as bad passwords.
+            user.failed_login_count+=1
+            if user.failed_login_count>=5:user.locked_until=now+timedelta(minutes=15)
             db.add(SecurityEvent(company_id=user.company_id,event_type="login",username=user.username,outcome="denied",details="mfa_failed"));db.commit()
             raise HTTPException(401,"MFA code required" if not data.mfa_code else "Invalid MFA code")
+    user.failed_login_count=0;user.locked_until=None;user.last_login_at=now
     permissions=permissions_for_user(db,user.id)
     token=create_access_token(str(user.id),user.company_id,permissions,settings.secret_key,settings.access_token_minutes*60)
     refresh=create_refresh_token();payload=decode_access_token(token,settings.secret_key)
@@ -1466,14 +1571,23 @@ def verify_mfa(company_id: int | None = None, code: str = Query(...), db: Sessio
 
 
 @router.post("/auth/mfa/reset")
-def reset_mfa(company_id: int | None = None, refresh_token: str | None = None, db: Session = Depends(get_db),
+def reset_mfa(company_id: int | None = None, refresh_token: str | None = None, current_password: str | None = None, db: Session = Depends(get_db),
               principal=Depends(require_permission("data:write"))):
-    """Disable MFA for the authenticated user and revoke the sessions bound to that account."""
+    """Disable MFA for the authenticated user and revoke the sessions bound to that account.
+
+    Requires re-authentication — a valid refresh token for this account or the
+    account password — so a stolen access token alone cannot disable MFA.
+    """
     user = _mfa_user(db, principal, company_id)
     if refresh_token:
         session = db.scalar(select(AuthSession).where(AuthSession.refresh_token_hash == hash_refresh_token(refresh_token)))
         if not session or session.user_id != user.id or session.revoked_at or session.expires_at <= utcnow():
             raise HTTPException(401, "Refresh token unavailable")
+    elif current_password is not None:
+        if not verify_password(current_password, user.password_hash):
+            raise HTTPException(401, "Current password incorrect")
+    else:
+        raise HTTPException(401, "MFA reset requires a valid refresh token or the account password")
     user.mfa_secret = None; user.mfa_enabled = False
     for session in db.scalars(select(AuthSession).where(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None))).all():
         session.revoked_at = utcnow()
@@ -1513,10 +1627,11 @@ def list_roles(company_id: int, db: Session = Depends(get_db), principal=Depends
 @router.post("/admin/roles")
 def create_role(data:RoleCreate,db:Session=Depends(get_db),principal=Depends(require_permission("admin:roles"))):
     require_company_access(principal, data.company_id)
-    obj=Role(company_id=data.company_id,code=data.code.strip().lower(),name=data.name);db.add(obj);db.flush()
     obj_permissions=normalize_permissions(data.permissions)
-    try: validate_role_permissions(obj_permissions)
+    try: validate_role_permissions(obj_permissions,actor_permissions=set(principal.get('permissions',[])))
+    except PermissionError as exc: raise HTTPException(403,str(exc))
     except ValueError as exc: raise HTTPException(409,str(exc))
+    obj=Role(company_id=data.company_id,code=data.code.strip().lower(),name=data.name);db.add(obj);db.flush()
     db.add_all([RolePermission(role_id=obj.id,permission=x) for x in obj_permissions]);db.add(SecurityEvent(company_id=data.company_id,event_type="role_create",username=str(principal['sub']),outcome="success",details=obj.code));db.commit();db.refresh(obj)
     return {"id":obj.id,"code":obj.code,"name":obj.name,"permissions":obj_permissions}
 
@@ -1525,7 +1640,12 @@ def create_role(data:RoleCreate,db:Session=Depends(get_db),principal=Depends(req
 def assign_user_role(user_id:int,data:UserRoleAssignment,db:Session=Depends(get_db),principal=Depends(require_permission("admin:roles"))):
     user=db.get(User,user_id);role=db.get(Role,data.role_id)
     if not user or not role:raise HTTPException(404,"User or role not found")
-    if user.company_id!=role.company_id or user.company_id!=int(principal['company_id']):raise HTTPException(403,"Cross-company role assignment denied")
+    if user.company_id!=role.company_id:raise HTTPException(403,"Cross-company role assignment denied")
+    require_company_access(principal, user.company_id)
+    role_permissions=db.scalars(select(RolePermission.permission).where(RolePermission.role_id==role.id)).all()
+    try: validate_role_permissions(role_permissions,actor_permissions=set(principal.get('permissions',[])))
+    except PermissionError as exc: raise HTTPException(403,str(exc))
+    except ValueError as exc: raise HTTPException(409,str(exc))
     require_approved_action(db, data.approval_id, user.company_id, "user", user.id, "role_assignment")
     db.add(UserRole(user_id=user.id,role_id=role.id));db.add(SecurityEvent(company_id=user.company_id,event_type="role_assign",username=user.username,outcome="success",details=role.code));db.commit()
     return {"user_id":user.id,"role_id":role.id,"assigned":True}
@@ -1623,6 +1743,8 @@ def provision_company(data: ProvisionCompanyRequest, db: Session = Depends(get_d
     # Number sequences
     for doc, prefix in [("ar_invoice","INV"),("ap_invoice","PINV"),("sales_quote","SQ"),("sales_order","SO"),("purchase_request","PR"),("rfq","RFQ"),("supplier_quote","SUP"),("purchase_order","PO"),("goods_receipt","GRN"),("stock_transfer","ST"),("receipt","RCT"),("payment","PMT"),("sales_delivery","DN")]:
         db.add(NumberSequence(company_id=c.id, document_type=doc, prefix=prefix, next_number=1, padding=5))
+    # Default CRM pipeline stages
+    _seed_default_pipeline_stages(db, c.id)
     # Admin role + admin user
     role = Role(company_id=c.id, code="company_admin", name="Company Administrator", system_role=True)
     db.add(role); db.flush()
@@ -1653,6 +1775,10 @@ def switch_company(data: SwitchCompanyRequest, request: Request, db: Session = D
     target_user = db.scalar(select(User).where(User.company_id == target.id, User.username == current_user.username, User.active == True))
     if not target_user: raise HTTPException(403, 'No matching account in target company')
     permissions = permissions_for_user(db, target_user.id)
+    # Switching company ends the previous company's session.
+    old_session = db.scalar(select(AuthSession).where(AuthSession.token_id == payload.get("jti")))
+    if old_session and not old_session.revoked_at:
+        old_session.revoked_at = utcnow()
     token_out = create_access_token(str(target_user.id), target.id, permissions, settings.secret_key, settings.access_token_minutes * 60)
     refresh = create_refresh_token(); refresh_payload = decode_access_token(token_out, settings.secret_key)
     db.add(AuthSession(user_id=target_user.id, token_id=refresh_payload["jti"], refresh_token_hash=hash_refresh_token(refresh), expires_at=utcnow() + timedelta(days=settings.refresh_token_days))); db.commit()
@@ -1684,6 +1810,8 @@ def dsr_delete(company_id: int, username: str, db: Session = Depends(get_db), pr
     if user.username == "admin": raise HTTPException(409, "Cannot dsr-delete the system admin")
     user.active = False
     user.locked_until = utcnow() + timedelta(days=36500)
+    for session in db.scalars(select(AuthSession).where(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None))).all():
+        session.revoked_at = utcnow()
     db.add(SecurityEvent(company_id=company_id, event_type="dsr_delete", username=username, outcome="success", details="user disabled and locked"))
     db.commit()
     return {"deleted": True, "username": username}
@@ -1829,7 +1957,13 @@ def change_password(data:ChangePasswordRequest,db:Session=Depends(get_db), princ
         validate_password(data.new_password)
     except ValueError as exc:
         raise HTTPException(400,str(exc))
-    user.password_hash=hash_password(data.new_password);user.must_change_password=False;user.failed_login_count=0;user.locked_until=None;db.commit();db.refresh(user)
+    user.password_hash=hash_password(data.new_password);user.must_change_password=False;user.failed_login_count=0;user.locked_until=None
+    # Revoke every other session for this account; the session that just proved
+    # knowledge of the old password stays signed in.
+    for other_session in db.scalars(select(AuthSession).where(AuthSession.user_id==user.id, AuthSession.revoked_at.is_(None))).all():
+        if other_session.token_id != principal.get("jti"):
+            other_session.revoked_at=utcnow()
+    db.commit();db.refresh(user)
     db.add(SecurityEvent(company_id=user.company_id,event_type="password_change",username=user.username,outcome="success"));db.commit()
     return {"changed":True,"must_change_password":False}
 
@@ -2417,6 +2551,7 @@ def provision_tenant(data: TenantCreate, db: Session = Depends(get_db), principa
                  must_change_password=True)
     db.add_all([tenant, admin]); db.flush()
     db.add(UserRole(user_id=admin.id, role_id=role.id))
+    _seed_default_pipeline_stages(db, company.id)
     db.add(SecurityEvent(company_id=company.id, event_type="tenant_provision", username=admin.username,
                          outcome="success", details=f"plan={data.plan} region={data.region}"))
     try:

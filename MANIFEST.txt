@@ -29,6 +29,7 @@
 ./backend/alembic/versions/20261202_0010_peawork_integration.py
 ./backend/alembic/versions/20261203_0011_peawork_expense_claims.py
 ./backend/alembic/versions/20261204_0022_crm_depth.py
+./backend/alembic/versions/20261205_0023_opportunity_stage.py
 ./backend/app/__init__.py
 ./backend/app/api/__init__.py
 ./backend/app/api/finance_routes.py

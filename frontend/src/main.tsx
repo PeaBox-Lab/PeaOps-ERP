@@ -481,8 +481,11 @@ const M: ModuleCfg[] = [
     ] } },
   ]},
   { id: 'crm', label: 'CRM', icon: '◓', pages: [
-    { id: 'leads', title: 'Leads', getPath: '/leads', form: 'lead', post: { label: 'Create lead', path: '/leads', body: '{}' }, empty: 'No leads yet.' },
-    { id: 'opportunities', title: 'Opportunities', getPath: '/opportunities', form: 'opportunity', post: { label: 'Create opportunity', path: '/opportunities', body: '{}' }, empty: 'No opportunities yet.' },
+    { id: 'leads', title: 'Leads', getPath: '/leads', form: 'lead', post: { label: 'Create lead', path: '/leads', body: '{}' }, actions: [{ label: 'Convert to customer party', permission: 'sales:write', path: id => `/leads/${id}/convert?party_type=customer`, body: '{}' }], empty: 'No leads yet.' },
+    { id: 'opportunities', title: 'Opportunities', getPath: '/opportunities', form: 'opportunity', post: { label: 'Create opportunity', path: '/opportunities', body: '{}' }, actions: [{ label: 'Advance stage', method: 'PATCH', permission: 'sales:write', path: id => `/opportunities/${id}`, spec: { title: 'Advance opportunity', query: true, method: 'PATCH', fields: [
+      { key: 'stage', label: 'Stage code', def: 'qualified' },
+      { key: 'probability', label: 'Win probability (%)', type: 'number', def: '25', min: 0, max: 100 },
+    ] } }], empty: 'No opportunities yet.' },
     { id: 'crm-pipeline', title: 'Pipeline stages', getPath: '/pipeline-stages', post: { label: 'Add stage', path: '/pipeline-stages', body: '{}' }, spec: { title: 'New pipeline stage', query: true, fields: [
       { key: 'code', label: 'Stage code', required: true, def: 'prospecting' },
       { key: 'name', label: 'Stage name', required: true, def: 'Prospecting' },

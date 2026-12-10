@@ -24,7 +24,7 @@ from datetime import date, timedelta
 from app.core.config import settings
 from app.core.db import Base, SessionLocal, engine
 from app.domain.models import (
-    Account, Company, FiscalPeriod, NumberSequence, PostingProfile, Role,
+    Account, Company, FiscalPeriod, NumberSequence, PipelineStage, PostingProfile, Role,
     RolePermission, User, UserRole, Warehouse,
 )
 from app.security.rules import hash_password
@@ -121,6 +121,16 @@ def main() -> int:
 
         if not db.query(Warehouse).filter(Warehouse.company_id == company.id, Warehouse.code == "MAIN").first():
             db.add(Warehouse(company_id=company.id, code="MAIN", name="Main warehouse"))
+
+        if not db.query(PipelineStage).filter(PipelineStage.company_id == company.id).first():
+            default_stages = [
+                ("prospecting", "Prospecting", 10, False, False), ("qualified", "Qualified", 25, False, False),
+                ("proposal", "Proposal", 50, False, False), ("negotiation", "Negotiation", 75, False, False),
+                ("won", "Won", 100, True, False), ("lost", "Lost", 0, False, True),
+            ]
+            for idx, (s_code, s_name, s_prob, s_won, s_lost) in enumerate(default_stages, start=1):
+                db.add(PipelineStage(company_id=company.id, code=s_code, name=s_name, sort_order=idx,
+                                     default_probability=s_prob, is_won=s_won, is_lost=s_lost))
 
         role = db.query(Role).filter(Role.company_id == company.id, Role.code == "super_admin").first()
         if not role:

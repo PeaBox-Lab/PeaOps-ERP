@@ -238,7 +238,20 @@ disabled, demo credentials removed from the production quick-start,
 tsc/build, migration up/down/up, live API smoke (metrics 200 unauthenticated,
 protected 401; production `/docs` 404).
 
-### Phase 2B — Authorization uniformity + CRM completion (next)
+### Phase 2B — Authorization uniformity + CRM completion (in progress)
+
+**Done 2026-12-10 (later pass):** permission catalog + anti-escalation on role
+create/assign; session revocation (password change keeps only the current
+session, DSR delete + company switch revoke, `user.active` enforced in
+session validation); MFA reset re-authentication and MFA-failure lockout;
+`hr:view`/`payroll:view` on sensitive HR reads; approver attribution from the
+principal; CRM core (stage/probability/pipeline_stage_id persisted via
+`20261205_0023` with default-stage backfill and provisioning seeds,
+`PATCH /opportunities/{id}`, lead→party conversion). Suite at 185 tests.
+Remaining below: legacy-route endpoint-dependency sweep + FK validation,
+secrets encryption, Redis rate limiting, audit-actor threading, PeaWork
+egress allowlist, atomic GL postings, projects milestones/budget, frontend
+DELETE plumbing/settings prefill/exact permissions.
 1. Sweep legacy `routes.py`: per-endpoint `require_permission` +
    `require_company_access`/`entity_for_company` on every route; validate
    every foreign ID against the company (BOM, maintenance, treasury,

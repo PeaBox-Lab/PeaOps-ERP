@@ -19,6 +19,13 @@ def validate_access_session(db: Session, payload: dict) -> dict:
     session = db.scalar(select(AuthSession).where(AuthSession.token_id == payload["jti"]))
     if not session or session.revoked_at or session.expires_at <= utcnow():
         raise ValueError("Access session is no longer active")
+    try:
+        user_id = int(payload["sub"])
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("Access token subject is invalid")
+    account = db.get(User, user_id)
+    if not account or not account.active:
+        raise ValueError("User account is not active")
     return payload
 
 

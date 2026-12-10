@@ -1,6 +1,19 @@
 
 # Changelog
 
+## Unreleased — Phase 2B identity hardening & CRM completion
+### Fixed
+- Privilege escalation via roles: role creation/assignment now validates against a permission catalog (`security/sod.py`); unknown permissions are rejected, platform permissions (`super_admin:*`, `admin:*`) are grantable only by platform super admins, and nobody can grant permissions they do not hold.
+- Session lifecycle: password change revokes all other sessions (current session survives), DSR delete and company-switch revoke sessions, and access-token validation now also requires the account to be active.
+- MFA: failed MFA login attempts count toward the 5-strike lockout (the counter was reset before the MFA check); MFA reset now requires a valid refresh token or the account password — a stolen access token alone no longer disables MFA.
+- HR attribution/reads: leave and expense-claim approvers are recorded from the authenticated principal (client `decided_by` ignored); employee/expense reads require `hr:view` and salary/payroll/payslip reads require `payroll:view` on top of `data:view`.
+
+### Added
+- CRM completion: opportunity `stage`/`probability`/`pipeline_stage_id` persisted (migration `20261205_0023`, with default-stage backfill for existing companies); default pipeline stages seeded by company provisioning, tenant provisioning, bootstrap and demo seeds; `PATCH /opportunities/{id}` stage progression with tenant/FK validation; `POST /leads/{id}/convert` idempotent lead→party conversion; frontend Convert/Advance-stage actions.
+
+### Changed
+- Backend suite expanded from 170 to 185 passing tests.
+
 ## Unreleased — 2026-12-10 audit & hardening sprint (Phase 2A)
 ### Fixed
 - Cross-tenant bypass: company admins (`admin:*`) could cross tenants on middleware-only endpoints; middleware and inline warehouse/item checks now honour `super_admin:*`-only crossing (switch-company exempt via its own accessible-company check). `allocate_payment` now tenant-checks the payment by path ID.
