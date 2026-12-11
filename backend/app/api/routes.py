@@ -29,7 +29,7 @@ from app.domain.models import (
     PurchaseRequest, PurchaseRequestLine, RequestForQuote, RequestForQuoteLine,
     SupplierQuote, SupplierQuoteLine, PurchaseOrder, PurchaseOrderLine,
     GoodsReceipt, GoodsReceiptLine, Warehouse, InventoryPolicy, InventoryBalance,
-    InventoryMovement, StockTransfer, StockTransferLine, IntegrationEvent, DocumentLink,
+    InventoryMovement, InventoryLot, InventoryCycleCount, StockTransfer, StockTransferLine, IntegrationEvent, DocumentLink,
     PostingProfile, SalesDelivery, SalesDeliveryLine, SupplierInvoiceMatch,
     SavedReport, ReportRun, DataQualityFinding, User, Role, RolePermission,
     UserRole, SecurityEvent, AuthSession, ApprovalRecord, Notification, Attachment, BankReconciliation, FixedAsset, Lead, Opportunity,
@@ -45,8 +45,7 @@ from .schemas import (
     NumberSequenceCreate, BankAccountCreate, InvoiceCreate, PaymentCreate, AllocationCreate,
     PriceListCreate, SalesQuoteCreate, SalesOrderCreate, QuoteConversion, OrderConfirmation,
     PurchaseRequestCreate, RFQCreate, SupplierQuoteCreate, PurchaseOrderCreate,
-    SupplierQuoteConversion, GoodsReceiptCreate, InventoryPolicyCreate,
-    InventoryMovementCreate, StockTransferCreate, InventoryReservation, PostingProfileCreate,
+    SupplierQuoteConversion, GoodsReceiptCreate, InventoryPolicyCreate, InventoryLotCreate, CycleCountCreate, InventoryMovementCreate, StockTransferCreate, InventoryReservation, PostingProfileCreate,
     SalesDeliveryCreate, IntegratedSalesInvoiceCreate, SupplierInvoiceIntegratedCreate,
     SavedReportCreate, ReportRunCreate, UserCreate, LoginRequest, RoleCreate,
     UserRoleAssignment, RefreshRequest, LogoutRequest, ApprovalCreate, ApprovalDecision, ChangePasswordRequest, SendInvoiceEmailRequest, SmtpSettingCreate, ItemCreate, ItemUpdate, WarehouseCreate, WarehouseUpdate,
@@ -823,6 +822,7 @@ def list_inventory_policies(company_id: int, db: Session = Depends(get_db),
     require_company_access(principal, company_id)
     q = select(InventoryPolicy).where(InventoryPolicy.company_id == company_id).order_by(InventoryPolicy.item_id, InventoryPolicy.warehouse_id)
     return [{"id": x.id, "item_id": x.item_id, "warehouse_id": x.warehouse_id, "tracking_mode": x.tracking_mode,
+             "costing_method": x.costing_method or "weighted_average",
              "reorder_point": str(x.reorder_point), "reorder_quantity": str(x.reorder_quantity), "allow_negative": x.allow_negative}
             for x in db.scalars(q).all()]
 
@@ -837,49 +837,119 @@ def create_inventory_policy(data: InventoryPolicyCreate, db: Session = Depends(g
     audit(db, "create", "inventory_policy", obj.id, f"item={obj.item_id}; warehouse={obj.warehouse_id}", actor=str(principal["sub"]), company_id=data.company_id)
     db.commit(); db.refresh(obj)
     return {"id": obj.id, "item_id": obj.item_id, "warehouse_id": obj.warehouse_id,
-            "tracking_mode": obj.tracking_mode, "reorder_point": str(obj.reorder_point),
+            "tracking_mode": obj.tracking_mode, "costing_method": obj.costing_method or "weighted_average",
+            "reorder_point": str(obj.reorder_point),
             "reorder_quantity": str(obj.reorder_quantity), "allow_negative": obj.allow_negative}
+
+
+def _lot_for(db: Session, company_id: int, item_id: int, warehouse_id: int, lot_number: str,
+             create_if_missing: bool = False, unit_cost: Decimal | None = None,
+             expiry_date=None) -> InventoryLot:
+    lot = db.scalar(select(InventoryLot).where(
+        InventoryLot.company_id == company_id, InventoryLot.item_id == item_id,
+        InventoryLot.warehouse_id == warehouse_id, InventoryLot.lot_number == lot_number))
+    if lot:
+        return lot
+    if not create_if_missing:
+        raise HTTPException(404, "Lot not found for item/warehouse")
+    lot = InventoryLot(company_id=company_id, item_id=item_id, warehouse_id=warehouse_id,
+                       lot_number=lot_number, initial_quantity=Decimal("0"),
+                       remaining_quantity=Decimal("0"), unit_cost=unit_cost or Decimal("0"),
+                       expiry_date=expiry_date)
+    db.add(lot); db.flush()
+    return lot
 
 
 def record_inventory_movement(db: Session, *, company_id: int, item_id: int, warehouse_id: int,
                               movement_type: str, movement_date, quantity: Decimal, unit_cost: Decimal | None = None,
                               reference_type: str = "manual", reference_id: str = "", lot_number: str | None = None,
                               serial_number: str | None = None, notes: str = "", approval_id: int | None = None,
-                              actor: str = "system"):
-    """Single source of truth for stock movements and balance updates (used by manual and GRN postings)."""
-    from app.domain.inventory_rules import apply_movement, signed_quantity, weighted_average, issue_value, validate_tracking
+                              actor: str = "system", expiry_date=None, require_adjustment_approval: bool = True):
+    """Single source of truth for stock movements and balance updates (used by manual and GRN postings).
+
+    Costing follows the inventory policy: ``fifo`` consumes lot layers
+    oldest-first and maintains lot quantities; serial-tracked items always
+    use FIFO lot layers. GRN receipts without lot cover fail FIFO issues
+    with 409 rather than silently repricing.
+    """
+    from app.domain.inventory_rules import apply_movement, signed_quantity, weighted_average, issue_value, validate_tracking, consume_fifo, fifo_value
     ensure_inventory_entities(db, company_id, item_id, warehouse_id)
     require_open_period(db, company_id, movement_date)
     policy = get_inventory_policy(db, company_id, item_id, warehouse_id)
     tracking = policy.tracking_mode if policy else "none"
+    costing = (policy.costing_method if policy and policy.costing_method else "weighted_average")
+    if tracking == "serial": costing = "fifo"
     allow_negative = policy.allow_negative if policy else False
     balance = get_inventory_balance(db, company_id, item_id, warehouse_id)
-    if movement_type in {"adjustment_in", "adjustment_out"}:
+    if movement_type in {"adjustment_in", "adjustment_out"} and require_adjustment_approval:
         require_approved_action(db, approval_id, company_id, "inventory_balance", balance.id, "inventory_adjustment")
+    lots = []
+    if costing == "fifo":
+        lots = db.scalars(select(InventoryLot).where(
+            InventoryLot.company_id == company_id, InventoryLot.item_id == item_id,
+            InventoryLot.warehouse_id == warehouse_id,
+            InventoryLot.remaining_quantity > 0).order_by(InventoryLot.id)).all()
     try:
-        validate_tracking(tracking, quantity, lot_number, serial_number)
+        if costing != "fifo":
+            validate_tracking(tracking, quantity, lot_number, serial_number)
+        elif tracking == "serial":
+            validate_tracking(tracking, quantity, lot_number, serial_number)
         new_on_hand = apply_movement(balance.on_hand_quantity, movement_type, quantity, allow_negative)
         if movement_type in {"opening", "receipt", "adjustment_in"}:
             cost = unit_cost if unit_cost is not None else balance.average_cost or Decimal("0")
-            _, new_average, new_value = weighted_average(balance.on_hand_quantity, balance.average_cost, quantity, cost)
-            movement_value = Decimal(quantity) * Decimal(cost)
-            balance.average_cost = new_average
-            balance.inventory_value = new_value
+            if costing == "fifo":
+                movement_value = (Decimal(quantity) * Decimal(cost)).quantize(Decimal("0.01"))
+                new_value = Decimal(balance.inventory_value) + movement_value
+                balance.inventory_value = new_value
+                balance.average_cost = ((new_value / new_on_hand).quantize(Decimal("0.01")) if new_on_hand else Decimal("0"))
+                if lot_number:
+                    lot = _lot_for(db, company_id, item_id, warehouse_id, lot_number,
+                                   create_if_missing=True, unit_cost=cost, expiry_date=expiry_date)
+                    if expiry_date is not None: lot.expiry_date = expiry_date
+                else:
+                    lot = InventoryLot(company_id=company_id, item_id=item_id, warehouse_id=warehouse_id,
+                                       lot_number=f"AUTO-{movement_type}-{movement_date}", initial_quantity=Decimal("0"),
+                                       remaining_quantity=Decimal("0"), unit_cost=cost, expiry_date=expiry_date)
+                    db.add(lot); db.flush()
+                lot.initial_quantity = Decimal(lot.initial_quantity) + Decimal(quantity)
+                lot.remaining_quantity = Decimal(lot.remaining_quantity) + Decimal(quantity)
+                lot.unit_cost = cost
+            else:
+                _, new_average, new_value = weighted_average(balance.on_hand_quantity, balance.average_cost, quantity, cost)
+                movement_value = Decimal(quantity) * Decimal(cost)
+                balance.average_cost = new_average
+                balance.inventory_value = new_value
         else:
-            movement_value = issue_value(quantity, balance.average_cost)
-            balance.inventory_value = max(Decimal(balance.inventory_value) - movement_value, Decimal("0"))
+            if costing == "fifo":
+                layers = [(Decimal(lot.remaining_quantity), Decimal(lot.unit_cost)) for lot in lots]
+                consumed, movement_value = consume_fifo(layers, Decimal(quantity))
+                for lot, (taken, _cost) in zip(lots, consumed):
+                    lot.remaining_quantity = Decimal(lot.remaining_quantity) - taken
+                balance.inventory_value = fifo_value([(Decimal(lot.remaining_quantity), Decimal(lot.unit_cost)) for lot in lots])
+                balance.average_cost = ((Decimal(balance.inventory_value) / new_on_hand).quantize(Decimal("0.01"))
+                                        if new_on_hand else Decimal("0"))
+            else:
+                movement_value = issue_value(quantity, balance.average_cost)
+                balance.inventory_value = max(Decimal(balance.inventory_value) - movement_value, Decimal("0"))
+            if tracking == "lot" and lot_number:
+                lot = _lot_for(db, company_id, item_id, warehouse_id, lot_number)
+                lot.remaining_quantity = Decimal(lot.remaining_quantity) - Decimal(quantity)
+                if lot.remaining_quantity < 0: raise HTTPException(409, "Lot quantity would go negative")
         balance.on_hand_quantity = new_on_hand
     except ValueError as exc:
         raise HTTPException(409, str(exc))
     movement = InventoryMovement(company_id=company_id, item_id=item_id, warehouse_id=warehouse_id,
                                  movement_type=movement_type, movement_date=movement_date, quantity=quantity,
                                  signed_quantity=signed_quantity(movement_type, quantity),
-                                 unit_cost=unit_cost if unit_cost is not None else balance.average_cost,
+                                 unit_cost=(movement_value / Decimal(quantity)).quantize(Decimal("0.01"))
+                                 if unit_cost is None and costing == "fifo" else
+                                 (unit_cost if unit_cost is not None else balance.average_cost),
                                  movement_value=movement_value, reference_type=reference_type,
                                  reference_id=reference_id, lot_number=lot_number, serial_number=serial_number,
                                  notes=notes)
     db.add(movement); db.flush()
     audit(db, "post", "inventory_movement", movement.id, f"type={movement_type}; qty={quantity}", actor=actor, company_id=company_id)
+    movement._costing_method = costing
     return movement, balance
 
 
@@ -907,11 +977,106 @@ def create_inventory_movement(data: InventoryMovementCreate, db: Session = Depen
         movement_type=data.movement_type, movement_date=data.movement_date, quantity=data.quantity,
         unit_cost=data.unit_cost, reference_type=data.reference_type, reference_id=data.reference_id,
         lot_number=data.lot_number, serial_number=data.serial_number, notes=data.notes,
-        approval_id=data.approval_id, actor=str(principal["sub"]))
+        approval_id=data.approval_id, actor=str(principal["sub"]), expiry_date=data.expiry_date)
     db.commit(); db.refresh(movement)
     return {"id": movement.id, "movement_type": movement.movement_type, "quantity": str(movement.quantity),
             "on_hand": str(balance.on_hand_quantity), "average_cost": str(balance.average_cost),
-            "inventory_value": str(balance.inventory_value)}
+            "inventory_value": str(balance.inventory_value), "movement_value": str(movement.movement_value),
+            "unit_cost": str(movement.unit_cost), "costing_method": getattr(movement, "_costing_method", "weighted_average")}
+
+
+@router.get("/inventory/lots")
+def list_inventory_lots(company_id: int, item_id: int | None = None, warehouse_id: int | None = None,
+                        expiring_within_days: int | None = None,
+                        db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
+    q = select(InventoryLot).where(InventoryLot.company_id == company_id)
+    if item_id: q = q.where(InventoryLot.item_id == item_id)
+    if warehouse_id: q = q.where(InventoryLot.warehouse_id == warehouse_id)
+    if expiring_within_days is not None:
+        q = q.where(InventoryLot.expiry_date.isnot(None),
+                    InventoryLot.expiry_date <= date.today() + timedelta(days=expiring_within_days))
+    rows = []
+    for lot in db.scalars(q.order_by(InventoryLot.expiry_date, InventoryLot.id)).all():
+        rows.append({"id": lot.id, "item_id": lot.item_id, "warehouse_id": lot.warehouse_id,
+                     "lot_number": lot.lot_number, "initial_quantity": str(lot.initial_quantity),
+                     "remaining_quantity": str(lot.remaining_quantity), "unit_cost": str(lot.unit_cost),
+                     "value": str((Decimal(lot.remaining_quantity) * Decimal(lot.unit_cost)).quantize(Decimal("0.01"))),
+                     "expiry_date": lot.expiry_date,
+                     "days_to_expiry": (lot.expiry_date - date.today()).days if lot.expiry_date else None})
+    return rows
+
+
+@router.post("/inventory/lots")
+def create_inventory_lot(data: InventoryLotCreate, db: Session = Depends(get_db), principal=Depends(require_permission("inventory:write"))):
+    require_company_access(principal, data.company_id)
+    ensure_inventory_entities(db, data.company_id, data.item_id, data.warehouse_id)
+    existing = db.scalar(select(InventoryLot).where(
+        InventoryLot.company_id == data.company_id, InventoryLot.item_id == data.item_id,
+        InventoryLot.warehouse_id == data.warehouse_id, InventoryLot.lot_number == data.lot_number))
+    if existing: raise HTTPException(409, "Lot already exists for this item and warehouse")
+    lot = InventoryLot(company_id=data.company_id, item_id=data.item_id, warehouse_id=data.warehouse_id,
+                       lot_number=data.lot_number, initial_quantity=data.initial_quantity,
+                       remaining_quantity=data.initial_quantity, unit_cost=data.unit_cost,
+                       expiry_date=data.expiry_date)
+    db.add(lot); db.flush()
+    balance = get_inventory_balance(db, data.company_id, data.item_id, data.warehouse_id)
+    balance.on_hand_quantity = Decimal(balance.on_hand_quantity) + Decimal(data.initial_quantity)
+    balance.inventory_value = Decimal(balance.inventory_value) + Decimal(data.initial_quantity) * Decimal(data.unit_cost)
+    balance.average_cost = ((Decimal(balance.inventory_value) / Decimal(balance.on_hand_quantity)).quantize(Decimal("0.01"))
+                            if balance.on_hand_quantity else Decimal("0"))
+    audit(db, "create", "inventory_lot", lot.id, lot.lot_number, actor=str(principal["sub"]), company_id=data.company_id)
+    db.commit(); db.refresh(lot)
+    return {"id": lot.id, "item_id": lot.item_id, "warehouse_id": lot.warehouse_id, "lot_number": lot.lot_number,
+            "initial_quantity": str(lot.initial_quantity), "remaining_quantity": str(lot.remaining_quantity),
+            "unit_cost": str(lot.unit_cost), "expiry_date": lot.expiry_date}
+
+
+@router.post("/inventory/cycle-counts")
+def create_cycle_count(data: CycleCountCreate, db: Session = Depends(get_db), principal=Depends(require_permission("inventory:write"))):
+    require_company_access(principal, data.company_id)
+    ensure_inventory_entities(db, data.company_id, data.item_id, data.warehouse_id)
+    balance = get_inventory_balance(db, data.company_id, data.item_id, data.warehouse_id)
+    system_qty = Decimal(balance.on_hand_quantity)
+    counted_qty = Decimal(data.counted_quantity)
+    variance_qty = counted_qty - system_qty
+    unit_cost = Decimal(balance.average_cost)
+    variance_value = (variance_qty * unit_cost).quantize(Decimal("0.01"))
+    movement_id = None
+    movement_type = "adjustment_in" if variance_qty > 0 else "adjustment_out"
+    if variance_qty != 0:
+        movement, balance = record_inventory_movement(
+            db, company_id=data.company_id, item_id=data.item_id, warehouse_id=data.warehouse_id,
+            movement_type=movement_type, movement_date=data.count_date, quantity=abs(variance_qty),
+            unit_cost=unit_cost, reference_type="cycle_count", reference_id="",
+            notes=data.notes or "Cycle count adjustment", actor=str(principal["sub"]),
+            require_adjustment_approval=False)
+        movement_id = movement.id
+    count = InventoryCycleCount(company_id=data.company_id, item_id=data.item_id, warehouse_id=data.warehouse_id,
+                                count_date=data.count_date, system_quantity=system_qty,
+                                counted_quantity=counted_qty, variance_quantity=variance_qty,
+                                variance_value=variance_value, unit_cost=unit_cost, movement_id=movement_id,
+                                counted_by=str(principal["sub"]), notes=data.notes)
+    db.add(count); db.commit(); db.refresh(count)
+    return {"id": count.id, "item_id": count.item_id, "warehouse_id": count.warehouse_id,
+            "system_quantity": str(count.system_quantity), "counted_quantity": str(count.counted_quantity),
+            "variance_quantity": str(count.variance_quantity), "variance_value": str(count.variance_value),
+            "unit_cost": str(count.unit_cost), "movement_id": count.movement_id, "count_date": count.count_date}
+
+
+@router.get("/inventory/cycle-counts")
+def list_cycle_counts(company_id: int, item_id: int | None = None, warehouse_id: int | None = None,
+                      db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
+    q = select(InventoryCycleCount).where(InventoryCycleCount.company_id == company_id)
+    if item_id: q = q.where(InventoryCycleCount.item_id == item_id)
+    if warehouse_id: q = q.where(InventoryCycleCount.warehouse_id == warehouse_id)
+    return [{"id": x.id, "item_id": x.item_id, "warehouse_id": x.warehouse_id, "count_date": x.count_date,
+             "system_quantity": str(x.system_quantity), "counted_quantity": str(x.counted_quantity),
+             "variance_quantity": str(x.variance_quantity), "variance_value": str(x.variance_value),
+             "unit_cost": str(x.unit_cost), "movement_id": x.movement_id, "counted_by": x.counted_by,
+             "notes": x.notes, "created_at": x.created_at}
+            for x in db.scalars(q.order_by(InventoryCycleCount.count_date.desc(), InventoryCycleCount.id.desc())).all()]
 
 
 @router.get("/inventory/balances")

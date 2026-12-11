@@ -35,6 +35,7 @@
 ./backend/alembic/versions/20261205_0026_project_milestones.py
 ./backend/alembic/versions/20261205_0027_work_order_wip.py
 ./backend/alembic/versions/20261212_0028_service_tickets.py
+./backend/alembic/versions/20261212_0029_inventory_depth.py
 ./backend/app/__init__.py
 ./backend/app/api/__init__.py
 ./backend/app/api/finance_routes.py
@@ -92,6 +93,7 @@
 ./backend/tests/test_hardening_rules.py
 ./backend/tests/test_hr_payroll.py
 ./backend/tests/test_integration_rules.py
+./backend/tests/test_inventory_depth.py
 ./backend/tests/test_inventory_rules.py
 ./backend/tests/test_oidc_hardening.py
 ./backend/tests/test_peawork_integration.py

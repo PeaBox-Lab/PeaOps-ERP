@@ -344,6 +344,11 @@ comment records response time), state-machine transitions, tenant/FK
 validation and filters (`20261212_0028`); frontend Service desk module;
 the authorization meta-test now covers every route module. Knowledge base
 and CSAT remain open. Suite at 218 tests.
+
+**Done later 2026-12-12 (inventory depth):** lot register with expiry and
+FIFO layer consumption (`20261212_0029`), policy costing method
+(`fifo` vs `weighted_average`, serial always FIFO), cycle counts posting
+audited variance adjustments. Suite at 223 tests.
 1. Sweep legacy `routes.py`: per-endpoint `require_permission` +
    `require_company_access`/`entity_for_company` on every route; validate
    every foreign ID against the company (BOM, maintenance, treasury,

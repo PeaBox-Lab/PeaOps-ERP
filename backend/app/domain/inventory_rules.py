@@ -47,6 +47,38 @@ def transfer_quantities(source_on_hand: Decimal, quantity: Decimal):
     return source_after, Decimal(quantity).quantize(FOURPLACES)
 
 
+def consume_fifo(layers, quantity: Decimal):
+    """Consume ``quantity`` from FIFO cost layers oldest-first.
+
+    ``layers`` is a sequence of (quantity, unit_cost) in receipt order.
+    Returns (consumed breakdown in the same order, total value). Raises
+    ValueError when the quantity exceeds the available layers.
+    """
+    remaining = Decimal(quantity)
+    if remaining <= 0:
+        raise ValueError('FIFO consumption quantity must be greater than zero')
+    consumed: list[tuple[Decimal, Decimal]] = []
+    total_value = Decimal('0')
+    for layer_qty, layer_cost in layers:
+        if remaining <= 0:
+            break
+        layer_qty = Decimal(layer_qty); layer_cost = Decimal(layer_cost)
+        if layer_qty <= 0:
+            continue
+        take = min(layer_qty, remaining)
+        consumed.append((take.quantize(FOURPLACES), layer_cost))
+        total_value += take * layer_cost
+        remaining -= take
+    if remaining > 0:
+        raise ValueError('FIFO consumption exceeds available lot quantity')
+    return consumed, total_value.quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+
+
+def fifo_value(layers) -> Decimal:
+    total = sum((Decimal(qty) * Decimal(cost) for qty, cost in layers), Decimal('0'))
+    return total.quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+
+
 def reorder_status(on_hand: Decimal, reserved: Decimal, reorder_point: Decimal, reorder_quantity: Decimal):
     on_hand = Decimal(on_hand); reserved = Decimal(reserved)
     reorder_point = Decimal(reorder_point); reorder_quantity = Decimal(reorder_quantity)

@@ -543,6 +543,7 @@ class InventoryPolicy(Base):
     item_id: Mapped[int] = mapped_column(ForeignKey("items.id"), index=True)
     warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"), index=True)
     tracking_mode: Mapped[str] = mapped_column(String(20), default="none")
+    costing_method: Mapped[str] = mapped_column(String(20), default="weighted_average")
     reorder_point: Mapped[Decimal] = mapped_column(Numeric(18, 4), default=Decimal("0"))
     reorder_quantity: Mapped[Decimal] = mapped_column(Numeric(18, 4), default=Decimal("0"))
     allow_negative: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -564,6 +565,41 @@ class InventoryBalance(Base):
     @property
     def available_quantity(self):
         return Decimal(self.on_hand_quantity) - Decimal(self.reserved_quantity)
+
+
+class InventoryLot(Base):
+    __tablename__ = "inventory_lots"
+    __table_args__ = (UniqueConstraint("company_id", "item_id", "warehouse_id", "lot_number",
+                                       name="uq_inventory_lot_scope_number"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"), index=True)
+    warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"), index=True)
+    lot_number: Mapped[str] = mapped_column(String(80))
+    initial_quantity: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    remaining_quantity: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    unit_cost: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    expiry_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class InventoryCycleCount(Base):
+    __tablename__ = "inventory_cycle_counts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"), index=True)
+    warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"), index=True)
+    count_date: Mapped[date] = mapped_column(Date, index=True)
+    system_quantity: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    counted_quantity: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    variance_quantity: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    variance_value: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    unit_cost: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    movement_id: Mapped[int | None] = mapped_column(
+        ForeignKey("inventory_movements.id", ondelete="SET NULL"), nullable=True)
+    counted_by: Mapped[str] = mapped_column(String(120), default="system")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class InventoryMovement(Base):

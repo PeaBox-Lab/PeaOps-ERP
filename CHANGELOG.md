@@ -1,6 +1,16 @@
 
 # Changelog
 
+## Unreleased — Phase 2C inventory depth (lots, expiry, FIFO, cycle counts)
+### Added
+- Lot/serial register (`inventory_lots`, migration `20261212_0029`): tracked lots with remaining quantities, unit costs and expiry dates; FIFO issues consume oldest layers first (`consume_fifo`/`fifo_value` in `inventory_rules.py`) and maintain lot quantities plus balance average cost. Serial-tracked items always use FIFO layers.
+- Costing method on inventory policies (`weighted_average` default | `fifo`); FIFO receipts create/extend lot layers, FIFO issues price at the blended layer cost (stored as the movement `unit_cost`) and fail atomically with 409 when lot cover is insufficient rather than repricing. Lot-tracked weighted-average issues still require and decrement the named lot.
+- Cycle counts (`inventory_cycle_counts`): counted-vs-system variance posts an auditable adjustment movement valued at current average cost (adjustment-approval exempt by design — the count itself is the control; the record is audited), and zero-variance counts are recorded without a movement.
+- Endpoints: lot create/list (with `expiring_within_days` filter and `days_to_expiry`), cycle-count create/list, and movement responses now report `costing_method`, blended `unit_cost` and `movement_value`. Frontend: Lots & expiry and Cycle counts pages, costing selector on policies, lot/expiry fields on the movement form.
+
+### Changed
+- Backend suite expanded from 218 to 223 passing tests.
+
 ## Unreleased — Phase 2C service/support desk
 ### Added
 - Service/support tickets (migration `20261212_0028`): company-scoped tickets with auto-issued `TKT` numbers, priority-driven SLA deadlines (`service_rules.py`: critical 1h/8h, high 4h/24h, medium 8h/72h, low 24h/168h response/resolution), customer and assignee validation, comments, and a state machine (`open → in_progress → resolved → closed`, reopen from resolved/closed).

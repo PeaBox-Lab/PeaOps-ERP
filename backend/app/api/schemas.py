@@ -215,9 +215,29 @@ class InventoryPolicyCreate(BaseModel):
     item_id: int
     warehouse_id: int
     tracking_mode: Literal["none", "lot", "serial"] = "none"
+    costing_method: Literal["weighted_average", "fifo"] = "weighted_average"
     reorder_point: Decimal = Field(default=Decimal("0"), ge=0)
     reorder_quantity: Decimal = Field(default=Decimal("0"), ge=0)
     allow_negative: bool = False
+
+
+class InventoryLotCreate(BaseModel):
+    company_id: int
+    item_id: int
+    warehouse_id: int
+    lot_number: str = Field(min_length=1, max_length=80)
+    initial_quantity: Decimal = Field(gt=0)
+    unit_cost: Decimal = Field(default=Decimal("0"), ge=0)
+    expiry_date: date | None = None
+
+
+class CycleCountCreate(BaseModel):
+    company_id: int
+    item_id: int
+    warehouse_id: int
+    counted_quantity: Decimal = Field(ge=0)
+    count_date: date = Field(default_factory=date.today)
+    notes: str = ""
 
 
 class InventoryMovementCreate(BaseModel):
@@ -233,6 +253,7 @@ class InventoryMovementCreate(BaseModel):
     reference_id: str = Field(default="", max_length=80)
     lot_number: str | None = None
     serial_number: str | None = None
+    expiry_date: date | None = None
     notes: str = ""
 
 
