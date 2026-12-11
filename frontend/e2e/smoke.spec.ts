@@ -57,7 +57,7 @@ test('HR and payroll pages are reachable', async ({ page }) => {
 test('finance core pages are reachable', async ({ page }) => {
   await page.goto(`${BASE}/#/finance-core/fc-budgets`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('h1:has-text("Budgets")')).toBeVisible();
-  await expect(page.locator('button:has-text("Create budget")')).toBeVisible();
+  await expect(page.locator('button:has-text("Create")')).toBeVisible();
   await page.goto(`${BASE}/#/finance-core/fc-cash-flow`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('h1:has-text("Cash flow")')).toBeVisible();
   await page.goto(`${BASE}/#/finance-core/fc-notes`, { waitUntil: 'domcontentloaded' });
@@ -67,9 +67,15 @@ test('finance core pages are reachable', async ({ page }) => {
 test('PeaWork integration pages are reachable', async ({ page }) => {
   await page.goto(`${BASE}/#/integrate/pw-connection`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('h1:has-text("PeaWork connection")')).toBeVisible();
-  await expect(page.locator('button:has-text("Save connection")')).toBeVisible();
+  await expect(page.locator('button:has-text("Create")')).toBeVisible();
   await page.goto(`${BASE}/#/integrate/pw-runs`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('h1:has-text("Payroll bridges")')).toBeVisible();
   await page.goto(`${BASE}/#/integrate/pw-claims`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('h1:has-text("Expense bridges")')).toBeVisible();
+});
+
+test('service desk page is reachable', async ({ page }) => {
+  await page.goto(`${BASE}/#/service/tickets`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('h1:has-text("Service tickets")')).toBeVisible();
+  await expect(page.locator('button:has-text("Create")')).toBeVisible();
 });

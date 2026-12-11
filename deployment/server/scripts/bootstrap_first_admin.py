@@ -44,7 +44,7 @@ SEQUENCES = [
     ("ar_invoice", "INV"), ("ap_invoice", "PINV"), ("sales_quote", "SQ"), ("sales_order", "SO"),
     ("purchase_request", "PR"), ("rfq", "RFQ"), ("supplier_quote", "SUP"), ("purchase_order", "PO"),
     ("goods_receipt", "GRN"), ("stock_transfer", "ST"), ("receipt", "RCT"), ("payment", "PMT"),
-    ("sales_delivery", "DN"),
+    ("sales_delivery", "DN"), ("service_ticket", "TKT"),
 ]
 
 

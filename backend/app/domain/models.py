@@ -1432,3 +1432,39 @@ class ProjectTimeEntry(Base):
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
     invoice_id: Mapped[int | None] = mapped_column(ForeignKey("invoices.id", ondelete="SET NULL"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ServiceTicket(Base):
+    __tablename__ = "service_tickets"
+    __table_args__ = (UniqueConstraint("company_id", "number", name="uq_service_ticket_company_number"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    number: Mapped[str] = mapped_column(String(40), index=True)
+    subject: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    category: Mapped[str] = mapped_column(String(60), default="general")
+    priority: Mapped[str] = mapped_column(String(20), default="medium", index=True)
+    status: Mapped[str] = mapped_column(String(20), default="open", index=True)
+    customer_id: Mapped[int | None] = mapped_column(ForeignKey("parties.id"), nullable=True, index=True)
+    assigned_to: Mapped[str] = mapped_column(String(120), default="")
+    created_by: Mapped[str] = mapped_column(String(120), default="system")
+    sla_response_due: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    sla_resolution_due: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    first_response_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    comments: Mapped[list["ServiceTicketComment"]] = relationship(
+        back_populates="ticket", cascade="all, delete-orphan")
+
+
+class ServiceTicketComment(Base):
+    __tablename__ = "service_ticket_comments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey("service_tickets.id", ondelete="CASCADE"), index=True)
+    author: Mapped[str] = mapped_column(String(120), default="system")
+    body: Mapped[str] = mapped_column(Text)
+    internal: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    ticket: Mapped["ServiceTicket"] = relationship(back_populates="comments")

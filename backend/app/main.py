@@ -8,6 +8,7 @@ from app.api.routes import router
 from app.api.hr_routes import router as hr_router
 from app.api.finance_routes import router as finance_router
 from app.api.peawork_routes import router as peawork_router
+from app.api.service_routes import router as service_router
 from app.core.middleware import security_headers
 from app.core.rate_limit import rate_limit
 from app.security.middleware import authorization_policy
@@ -42,6 +43,7 @@ app.include_router(router)
 app.include_router(hr_router)
 app.include_router(finance_router)
 app.include_router(peawork_router)
+app.include_router(service_router)
 _metrics = {"requests": 0, "errors": 0}
 
 @app.middleware("http")

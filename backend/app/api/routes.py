@@ -1883,7 +1883,7 @@ def provision_company(data: ProvisionCompanyRequest, db: Session = Depends(get_d
     # Warehouse
     db.add(Warehouse(company_id=c.id, code="MAIN", name="Main warehouse"))
     # Number sequences
-    for doc, prefix in [("ar_invoice","INV"),("ap_invoice","PINV"),("sales_quote","SQ"),("sales_order","SO"),("purchase_request","PR"),("rfq","RFQ"),("supplier_quote","SUP"),("purchase_order","PO"),("goods_receipt","GRN"),("stock_transfer","ST"),("receipt","RCT"),("payment","PMT"),("sales_delivery","DN")]:
+    for doc, prefix in [("ar_invoice","INV"),("ap_invoice","PINV"),("sales_quote","SQ"),("sales_order","SO"),("purchase_request","PR"),("rfq","RFQ"),("supplier_quote","SUP"),("purchase_order","PO"),("goods_receipt","GRN"),("stock_transfer","ST"),("receipt","RCT"),("payment","PMT"),("sales_delivery","DN"),("service_ticket","TKT")]:
         db.add(NumberSequence(company_id=c.id, document_type=doc, prefix=prefix, next_number=1, padding=5))
     # Default CRM pipeline stages
     _seed_default_pipeline_stages(db, c.id)

@@ -337,6 +337,13 @@ Cr inventory and receipt posts Dr finished inventory / Cr clearing via
 movement, `work_order_receipt` per order), variance to procurement
 expense; both atomic with inventory movements (409 rollback verified).
 Suite at 212 tests.
+
+**Done later 2026-12-12 (service desk):** service/support tickets with
+priority-driven SLA deadlines and live SLA state, comments (first public
+comment records response time), state-machine transitions, tenant/FK
+validation and filters (`20261212_0028`); frontend Service desk module;
+the authorization meta-test now covers every route module. Knowledge base
+and CSAT remain open. Suite at 218 tests.
 1. Sweep legacy `routes.py`: per-endpoint `require_permission` +
    `require_company_access`/`entity_for_company` on every route; validate
    every foreign ID against the company (BOM, maintenance, treasury,

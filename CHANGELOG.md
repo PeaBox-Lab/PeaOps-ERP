@@ -1,6 +1,17 @@
 
 # Changelog
 
+## Unreleased — Phase 2C service/support desk
+### Added
+- Service/support tickets (migration `20261212_0028`): company-scoped tickets with auto-issued `TKT` numbers, priority-driven SLA deadlines (`service_rules.py`: critical 1h/8h, high 4h/24h, medium 8h/72h, low 24h/168h response/resolution), customer and assignee validation, comments, and a state machine (`open → in_progress → resolved → closed`, reopen from resolved/closed).
+- Endpoints under `/api/v1/service/tickets`: create, list (status/priority/assignee/breached filters), detail with comments and live SLA state, PATCH (status/priority/assignee/category/description; priority changes recompute SLA from creation), and comment create/list. The first public comment records `first_response_at` and starts work; closed tickets reject comments.
+- Frontend **Service desk** module with a Tickets page (create form, Add-comment and Update-ticket actions), and a Playwright smoke entry. Also fixed two stale smoke assertions flagged by the audit (`Create budget`/`Save connection` buttons do not exist; now `Create`).
+- `service_ticket` number sequence seeded by company/tenant provisioning, the demo seed and the bootstrap script.
+
+### Changed
+- The authorization-coverage meta-test now walks **every** `api/*_routes.py` module (not just `routes.py`), so new route modules cannot regress the principal-dependency gate.
+- Backend suite expanded from 212 to 218 passing tests.
+
 ## Unreleased — Phase 2C manufacturing GL journals
 ### Added
 - Work-order GL postings via the procurement profile's clearing account as WIP clearing: component issue posts Dr clearing / Cr inventory (source `work_order_issue`, one journal per issue call, idempotency keyed on its first movement), finished-goods receipt posts Dr inventory / Cr clearing with any WIP rounding variance to the procurement expense account (source `work_order_receipt`). Both are atomic with their inventory movements — a missing/incomplete profile fails 409 and rolls back stock, WIP and journals together. Trial-balance verified end-to-end (clearing nets to zero across issue+receipt; GRN stock GL still arrives via subledger sync). Demo seed now provisions the clearing account on both profiles.

@@ -71,13 +71,13 @@ def test_role_grant_within_actor_permissions_allowed():
  assert validate_role_permissions(['finance:*'],actor_permissions={'finance:*'}) is True
 
 def test_every_nonpublic_route_has_principal_dependency():
- """Phase 2B uniformity gate: every routed endpoint in api/routes.py must
- take an authenticated principal (endpoint-level permission + tenant check),
- except the deliberately public/self-authenticating auth surface."""
+ """Phase 2B uniformity gate: every routed endpoint in every api/*_routes.py
+ module must take an authenticated principal (endpoint-level permission +
+ tenant check), except the deliberately public/self-authenticating auth
+ surface in routes.py."""
  import ast
  from pathlib import Path
- routes_file = Path(__file__).resolve().parent.parent / "app" / "api" / "routes.py"
- tree = ast.parse(routes_file.read_text())
+ api_dir = Path(__file__).resolve().parent.parent / "app" / "api"
  exempt = {
      "/health/live", "/health/ready",          # public probes
      "/auth/login", "/auth/refresh",           # credential endpoints
@@ -86,16 +86,18 @@ def test_every_nonpublic_route_has_principal_dependency():
      "/auth/switch-company", "/me/companies",  # parse Bearer header themselves
  }
  missing = []
- for node in ast.walk(tree):
-     if not isinstance(node, ast.FunctionDef):
-         continue
-     for d in node.decorator_list:
-         if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and isinstance(d.func.value, ast.Name) and d.func.value.id == "router":
-             path = ast.literal_eval(d.args[0])
-             if path in exempt:
-                 continue
-             if "principal" not in [a.arg for a in node.args.args]:
-                 missing.append(f"{d.func.attr.upper()} {path} ({node.name})")
+ for route_file in sorted(api_dir.glob("*_routes.py")):
+     tree = ast.parse(route_file.read_text())
+     for node in ast.walk(tree):
+         if not isinstance(node, ast.FunctionDef):
+             continue
+         for d in node.decorator_list:
+             if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and isinstance(d.func.value, ast.Name) and d.func.value.id == "router":
+                 path = ast.literal_eval(d.args[0])
+                 if path in exempt:
+                     continue
+                 if "principal" not in [a.arg for a in node.args.args]:
+                     missing.append(f"{route_file.name}: {d.func.attr.upper()} {path} ({node.name})")
  assert not missing, "Endpoints without principal dependency: " + "; ".join(sorted(missing))
 
 def test_secretbox_roundtrip_and_legacy_passthrough():
