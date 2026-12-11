@@ -7,8 +7,8 @@ from fastapi.testclient import TestClient
 
 from app.core.db import SessionLocal
 from app.domain.models import (
-    AuditEvent, BillOfMaterial, BillOfMaterialLine, Company, InventoryBalance,
-    Item, JournalEntry, Party, PurchaseOrder, Role, RolePermission, SalesOrder,
+    Account, AuditEvent, BillOfMaterial, BillOfMaterialLine, Company, InventoryBalance,
+    Item, JournalEntry, Party, PostingProfile, PurchaseOrder, Role, RolePermission, SalesOrder,
     StockTransfer, User, UserRole, Warehouse, WorkOrder,
 )
 from app.main import app
@@ -202,6 +202,25 @@ def _balance(company_id, item_id, warehouse_id):
         return (Decimal(row.on_hand_quantity), Decimal(row.inventory_value)) if row else (Decimal("0"), Decimal("0"))
 
 
+def _seed_gl_profiles(company_id):
+    """Inventory/clearing/expense accounts + procurement profile for manufacturing GL."""
+    with SessionLocal() as db:
+        inv = Account(company_id=company_id, code="1200", name="Inventory", account_type="asset")
+        clearing = Account(company_id=company_id, code="9000", name="Bank Clearing", account_type="asset")
+        expense = Account(company_id=company_id, code="6000", name="Operating Expenses", account_type="expense")
+        db.add_all([inv, clearing, expense]); db.flush()
+        db.add(PostingProfile(company_id=company_id, profile_type="procurement",
+                              payable_account_id=expense.id,
+                              inventory_account_id=inv.id, clearing_account_id=clearing.id,
+                              expense_account_id=expense.id))
+        # Sales profile too so subledger sync's both-profiles gate passes.
+        db.add(PostingProfile(company_id=company_id, profile_type="sales",
+                              receivable_account_id=inv.id, revenue_account_id=expense.id,
+                              inventory_account_id=inv.id, clearing_account_id=clearing.id))
+        db.commit()
+        return inv.id, clearing.id, expense.id
+
+
 def _receive(company_id, suffix, ids, headers, item_id, quantity, unit_price="20"):
     from app.domain.models import PurchaseOrderLine
 
@@ -330,6 +349,7 @@ def test_work_order_issue_and_receipt():
     company_id, suffix, ids = _seed("WOM")
     other_id, _, _ = _seed("WOMO")
     headers, other_headers = _auth(company_id), _auth(other_id)
+    _seed_gl_profiles(company_id)
     _receive(company_id, suffix, ids, headers, ids["component"], 12, unit_price="10")
 
     wo = client.post("/api/v1/work-orders", json={
@@ -367,3 +387,84 @@ def test_work_order_issue_and_receipt():
 
     # A completed work order accepts no further issues.
     assert client.post(f"/api/v1/work-orders/{wo_id}/issue", json=issue_payload, headers=headers).status_code == 409
+
+
+def _journal_lines(entry_id):
+    with SessionLocal() as db:
+        entry = db.get(JournalEntry, entry_id)
+        return [(line.account_id, Decimal(line.debit), Decimal(line.credit)) for line in entry.lines]
+
+
+def test_work_order_postings_hit_gl():
+    """Issue: Dr clearing(WIP) / Cr inventory. Receipt: Dr FG inventory / Cr clearing."""
+    company_id, suffix, ids = _seed("WOGL")
+    headers = _auth(company_id)
+    inv_id, clearing_id, expense_id = _seed_gl_profiles(company_id)
+    _receive(company_id, suffix, ids, headers, ids["component"], 12, unit_price="10")
+
+    wo = client.post("/api/v1/work-orders", json={
+        "company_id": company_id, "number": f"WO-{suffix}", "bom_id": ids["bom"],
+        "planned_date": TODAY, "quantity": 2,
+    }, headers=headers)
+    assert wo.status_code == 200, wo.text
+    wo_id = wo.json()["id"]
+
+    issued = client.post(f"/api/v1/work-orders/{wo_id}/issue", json={
+        "warehouse_id": ids["wh1"], "lines": [{"item_id": ids["component"], "quantity": 6}],
+    }, headers=headers)
+    assert issued.status_code == 200, issued.text
+    with SessionLocal() as db:
+        issue_entry = db.query(JournalEntry).filter_by(
+            company_id=company_id, source_type="work_order_issue").one()
+    lines = {acct: (d, c) for acct, d, c in _journal_lines(issue_entry.id)}
+    assert lines[clearing_id][0] == Decimal("60.00")   # Dr clearing (WIP)
+    assert lines[inv_id][1] == Decimal("60.00")        # Cr inventory
+
+    received = client.post(f"/api/v1/work-orders/{wo_id}/receipt", json={"warehouse_id": ids["wh1"]}, headers=headers)
+    assert received.status_code == 200, received.text
+    with SessionLocal() as db:
+        receipt_entry = db.query(JournalEntry).filter_by(
+            company_id=company_id, source_type="work_order_receipt").one()
+    lines = {acct: (d, c) for acct, d, c in _journal_lines(receipt_entry.id)}
+    assert lines[inv_id][0] == Decimal("60.00")        # Dr finished-goods inventory
+    assert lines[clearing_id][1] == Decimal("60.00")   # Cr clearing (WIP relieved)
+
+    # GRN stock reaches GL via subledger sync; afterwards inventory GL holds
+    # the remaining components (60) plus finished goods (60), clearing nets 0.
+    sync = client.post("/api/v1/finance/subledger/sync", json={"company_id": company_id}, headers=headers)
+    assert sync.status_code == 200, sync.text
+    balances = {row["code"]: row for row in client.get(
+        f"/api/v1/trial-balance?company_id={company_id}", headers=headers).json()}
+    assert float(balances["1200"]["balance"]) == 120.0
+    assert float(balances["9000"]["balance"]) == 0.0
+
+
+def test_work_order_issue_without_profile_rolls_back():
+    """Without inventory/clearing accounts the issue fails 409 atomically:
+    no stock movement, no WIP, no journal."""
+    company_id, suffix, ids = _seed("WONP")
+    headers = _auth(company_id)
+    _receive(company_id, suffix, ids, headers, ids["component"], 12, unit_price="10")
+
+    wo = client.post("/api/v1/work-orders", json={
+        "company_id": company_id, "number": f"WO-{suffix}", "bom_id": ids["bom"],
+        "planned_date": TODAY, "quantity": 2,
+    }, headers=headers)
+    assert wo.status_code == 200, wo.text
+    wo_id = wo.json()["id"]
+
+    blocked = client.post(f"/api/v1/work-orders/{wo_id}/issue", json={
+        "warehouse_id": ids["wh1"], "lines": [{"item_id": ids["component"], "quantity": 6}],
+    }, headers=headers)
+    assert blocked.status_code == 409, blocked.text
+    assert _balance(company_id, ids["component"], ids["wh1"])[0] == 12
+    with SessionLocal() as db:
+        assert Decimal(db.get(WorkOrder, wo_id).wip_cost or 0) == 0
+        assert db.query(JournalEntry).filter_by(company_id=company_id, source_type="work_order_issue").count() == 0
+
+    _seed_gl_profiles(company_id)
+    issued = client.post(f"/api/v1/work-orders/{wo_id}/issue", json={
+        "warehouse_id": ids["wh1"], "lines": [{"item_id": ids["component"], "quantity": 6}],
+    }, headers=headers)
+    assert issued.status_code == 200, issued.text
+    assert _balance(company_id, ids["component"], ids["wh1"])[0] == 6

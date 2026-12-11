@@ -330,6 +330,13 @@ component issue into WIP (`work_orders.wip_cost`, `20261205_0027`) and
 finished-goods receipt at average WIP cost with variance tracking and
 completion. Manufacturing GL profiles (WIP/COGS journals) remain
 follow-up work. Suite at 210 tests.
+
+**Done later 2026-12-10 (manufacturing GL):** issue posts Dr clearing /
+Cr inventory and receipt posts Dr finished inventory / Cr clearing via
+`_post_source_journal` (sources `work_order_issue` per-call keyed on first
+movement, `work_order_receipt` per order), variance to procurement
+expense; both atomic with inventory movements (409 rollback verified).
+Suite at 212 tests.
 1. Sweep legacy `routes.py`: per-endpoint `require_permission` +
    `require_company_access`/`entity_for_company` on every route; validate
    every foreign ID against the company (BOM, maintenance, treasury,

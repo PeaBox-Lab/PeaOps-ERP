@@ -16,6 +16,7 @@ ACCOUNTS = [
     ("3000", "Owner's Equity", "equity"), ("4000", "Sales Revenue", "revenue"),
     ("5000", "Cost of Goods Sold", "expense"), ("6000", "Operating Expenses", "expense"),
     ("7000", "Depreciation", "expense"), ("8000", "Interest & Finance Costs", "expense"),
+    ("9000", "Bank Clearing", "asset"),
 ]
 
 PERIODS = [
@@ -39,11 +40,11 @@ def _ensure_coa_and_profile(db, company_id: int):
     if not db.query(PostingProfile).filter(PostingProfile.company_id == company_id, PostingProfile.profile_type == "sales").first():
         db.add(PostingProfile(company_id=company_id, profile_type="sales",
             receivable_account_id=account_ids["1100"], revenue_account_id=account_ids["4000"],
-            inventory_account_id=account_ids["1200"], cogs_account_id=account_ids["5000"]))
+            inventory_account_id=account_ids["1200"], cogs_account_id=account_ids["5000"], clearing_account_id=account_ids["9000"]))
     if not db.query(PostingProfile).filter(PostingProfile.company_id == company_id, PostingProfile.profile_type == "procurement").first():
         db.add(PostingProfile(company_id=company_id, profile_type="procurement",
             payable_account_id=account_ids["2000"], inventory_account_id=account_ids["1200"],
-            expense_account_id=account_ids["6000"]))
+            expense_account_id=account_ids["6000"], clearing_account_id=account_ids["9000"]))
     for code, name_, start, end, status in PERIODS:
         if not db.query(FiscalPeriod).filter(FiscalPeriod.company_id == company_id, FiscalPeriod.code == code).first():
             db.add(FiscalPeriod(company_id=company_id, code=code, name=name_, start_date=start, end_date=end, status=status))

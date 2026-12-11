@@ -20,7 +20,7 @@ from app.services.pdf_maker import build_document, pdf_text
 from app.services.email_sender import send_email
 from xml.sax.saxutils import escape as xml_escape
 from .tenant import require_company_access, entity_for_company, validate_account_ids
-from app.api.finance_routes import post_invoice_gl, post_payment_gl
+from app.api.finance_routes import post_invoice_gl, post_payment_gl, _post_source_journal
 from app.domain.period_guard import find_blocked_period, PeriodClosed
 from app.domain.models import (
     Company, Account, JournalEntry, JournalLine, AuditEvent, Party, FiscalPeriod,
@@ -2352,6 +2352,20 @@ def issue_work_order_components(work_order_id: int, data: WorkOrderIssue, db: Se
                                  notes=data.notes or f"Components for work order {wo.number}"))
     wo.wip_cost = Decimal(wo.wip_cost or 0) + total
     if wo.status == "draft": wo.status = "released"
+    if total > 0:
+        profile = db.scalar(select(PostingProfile).where(PostingProfile.company_id == wo.company_id, PostingProfile.profile_type == "procurement"))
+        if not profile or not profile.inventory_account_id or not profile.clearing_account_id:
+            raise HTTPException(409, "Procurement posting profile incomplete; configure inventory and clearing accounts")
+        first_movement_id = db.scalars(select(InventoryMovement.id).where(
+            InventoryMovement.company_id == wo.company_id, InventoryMovement.reference_type == "work_order",
+            InventoryMovement.reference_id == str(wo.id)).order_by(InventoryMovement.id)).first()
+        entry = _post_source_journal(db, wo.company_id, date.today(), f"WIP-{wo.number[:48]}",
+                                     f"Components issued to work order {wo.number}",
+                                     [(profile.clearing_account_id, total, wo.number)],
+                                     [(profile.inventory_account_id, total, wo.number)],
+                                     source_type="work_order_issue", source_id=f"{wo.id}:{first_movement_id}",
+                                     actor=str(principal["sub"]))
+        if entry is None: raise HTTPException(409, "Work order issue was already posted")
     audit(db, "issue", "work_order", wo.id, f"cost={total}", actor=str(principal["sub"]), company_id=wo.company_id)
     db.commit(); db.refresh(wo)
     return {"work_order_id": wo.id, "status": wo.status, "wip_cost": str(wo.wip_cost), "issued": issued}
@@ -2378,6 +2392,26 @@ def receive_work_order(work_order_id: int, data: WorkOrderReceipt, db: Session =
                               actor=str(principal["sub"]))
     produced_value = (unit_cost * quantity).quantize(Decimal("0.01"))
     cost_variance = (wip - produced_value).quantize(Decimal("0.01"))
+    profile = db.scalar(select(PostingProfile).where(PostingProfile.company_id == wo.company_id, PostingProfile.profile_type == "procurement"))
+    if not profile or not profile.inventory_account_id or not profile.clearing_account_id:
+        raise HTTPException(409, "Procurement posting profile incomplete; configure inventory and clearing accounts")
+    if cost_variance != 0 and not profile.expense_account_id:
+        raise HTTPException(409, "Procurement posting profile incomplete; configure an expense account for manufacturing variances")
+    debits, credits = [], []
+    if produced_value > 0:
+        debits.append((profile.inventory_account_id, produced_value, wo.number))
+        credits.append((profile.clearing_account_id, produced_value, wo.number))
+    if cost_variance > 0:
+        debits.append((profile.expense_account_id, cost_variance, wo.number))
+        credits.append((profile.clearing_account_id, cost_variance, wo.number))
+    elif cost_variance < 0:
+        debits.append((profile.clearing_account_id, -cost_variance, wo.number))
+        credits.append((profile.expense_account_id, -cost_variance, wo.number))
+    entry = _post_source_journal(db, wo.company_id, date.today(), f"WOP-{wo.number[:48]}",
+                                 f"Finished goods receipt {wo.number}", debits, credits,
+                                 source_type="work_order_receipt", source_id=str(wo.id),
+                                 actor=str(principal["sub"]))
+    if entry is None: raise HTTPException(409, "Work order receipt was already posted")
     wo.wip_cost = Decimal("0")
     wo.status = "completed"
     wo.completed_date = date.today()

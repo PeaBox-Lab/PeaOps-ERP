@@ -1,6 +1,13 @@
 
 # Changelog
 
+## Unreleased — Phase 2C manufacturing GL journals
+### Added
+- Work-order GL postings via the procurement profile's clearing account as WIP clearing: component issue posts Dr clearing / Cr inventory (source `work_order_issue`, one journal per issue call, idempotency keyed on its first movement), finished-goods receipt posts Dr inventory / Cr clearing with any WIP rounding variance to the procurement expense account (source `work_order_receipt`). Both are atomic with their inventory movements — a missing/incomplete profile fails 409 and rolls back stock, WIP and journals together. Trial-balance verified end-to-end (clearing nets to zero across issue+receipt; GRN stock GL still arrives via subledger sync). Demo seed now provisions the clearing account on both profiles.
+
+### Changed
+- Backend suite expanded from 210 to 212 passing tests.
+
 ## Unreleased — Phase 2C inventory reversal and manufacturing postings
 ### Added
 - Goods-receipt voiding (`POST /goods-receipts/{id}/void`): restores PO received quantities and order status, reverses the receipt's inventory value, writes an auditable `receipt_void` movement, and refuses (409) when the stock was already consumed or the receipt has a posted GL journal (reverse it first).
