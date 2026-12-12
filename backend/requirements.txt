@@ -4,7 +4,7 @@ uvicorn[standard]>=0.30,<1
 # lockfiles still pin it (pip-tools on Windows otherwise drops it and
 # --require-hashes installs fail on Linux).
 uvloop==0.24.0; sys_platform != "win32"
-sqlalchemy>=2.0,<3
+sqlalchemy>=2.1.10,<3
 pydantic>=2.8,<3
 pydantic-settings>=2.4,<3
 psycopg[binary]>=3.2,<4
