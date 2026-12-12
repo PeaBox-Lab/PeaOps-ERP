@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     allowed_origins: str = "http://localhost:5173"
     trust_proxy_headers: bool = False
     peawork_allowed_hosts: str = ""
+    gst_api_base_url: str = ""
+    gst_api_token: str = ""
     report_scheduler_enabled: bool = False
     auto_create_schema: bool = True
     smtp_host: str = ""

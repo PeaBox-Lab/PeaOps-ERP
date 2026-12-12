@@ -356,6 +356,13 @@ compose), persisted run results (`20261212_0030`), schedule validation +
 `next_run_at`, failed runs recorded without retry storms. Email delivery
 of scheduled results and GST IRN/GSTR/e-way/TDS remain Phase 3 follow-ups.
 Suite at 229 tests.
+
+**Done later 2026-12-12 (GST IRN + GSTR):** persisted e-invoice records
+(`20261212_0031`) behind a NIC-compatible gateway client seam
+(`PEAOPS_GST_API_BASE_URL`, fail-closed when unconfigured, failures
+persisted), idempotent registration, IRN cancellation, and GSTR-1
+(B2B/B2CL/HSN) + GSTR-3B outward exports. Live NIC verification still
+needs sandbox credentials. Suite at 233 tests.
 1. Sweep legacy `routes.py`: per-endpoint `require_permission` +
    `require_company_access`/`entity_for_company` on every route; validate
    every foreign ID against the company (BOM, maintenance, treasury,

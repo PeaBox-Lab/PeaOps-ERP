@@ -2961,11 +2961,7 @@ def _hsn_for_line(db: Session, company_id: int, line: InvoiceLine) -> str:
     return (item.hsn_code if item and item.hsn_code else "00000000")
 
 
-@router.post("/invoices/{invoice_id}/gst-einvoice")
-def gst_einvoice(invoice_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
-    inv = db.scalar(select(Invoice).options(selectinload(Invoice.lines)).where(Invoice.id == invoice_id))
-    if not inv: raise HTTPException(404, "Invoice not found")
-    require_company_access(principal, inv.company_id)
+def _build_einvoice_payload(db: Session, inv: Invoice) -> dict:
     buyer = db.get(Party, inv.party_id)
     company = db.get(Company, inv.company_id)
     seller_state = (company.state_code if company else None) or _state_code(company.gstin if company else None)
@@ -3009,6 +3005,14 @@ def gst_einvoice(invoice_id: int, db: Session = Depends(get_db), principal=Depen
       "ValDtls": {"AssVal": float(inv.subtotal or 0), "CgstVal": float(cgst), "SgstVal": float(sgst),
                   "IgstVal": float(igst), "CesVal": 0.0, "TotInvVal": float(inv.total_amount or 0), "Discount": 0.0}
     }
+
+
+@router.post("/invoices/{invoice_id}/gst-einvoice")
+def gst_einvoice(invoice_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    inv = db.scalar(select(Invoice).options(selectinload(Invoice.lines)).where(Invoice.id == invoice_id))
+    if not inv: raise HTTPException(404, "Invoice not found")
+    require_company_access(principal, inv.company_id)
+    return _build_einvoice_payload(db, inv)
 
 @router.get("/invoices/{invoice_id}/e-invoice.xml")
 def export_invoice_einvoice(invoice_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):

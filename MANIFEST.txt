@@ -37,9 +37,11 @@
 ./backend/alembic/versions/20261212_0028_service_tickets.py
 ./backend/alembic/versions/20261212_0029_inventory_depth.py
 ./backend/alembic/versions/20261212_0030_report_scheduler.py
+./backend/alembic/versions/20261212_0031_einvoice_records.py
 ./backend/app/__init__.py
 ./backend/app/api/__init__.py
 ./backend/app/api/finance_routes.py
+./backend/app/api/gst_routes.py
 ./backend/app/api/peawork_routes.py
 ./backend/app/api/hr_routes.py
 ./backend/app/api/routes.py
@@ -76,6 +78,7 @@
 ./backend/app/security/service.py
 ./backend/app/security/sod.py
 ./backend/app/services/email_sender.py
+./backend/app/services/gst_client.py
 ./backend/app/services/oidc.py
 ./backend/app/services/pdf_maker.py
 ./backend/app/services/report_scheduler.py
@@ -92,6 +95,7 @@
 ./backend/tests/test_e2e_pilot.py
 ./backend/tests/test_finance_core.py
 ./backend/tests/test_finance_rules.py
+./backend/tests/test_gst_compliance.py
 ./backend/tests/test_hardening_flows.py
 ./backend/tests/test_hardening_rules.py
 ./backend/tests/test_hr_payroll.py

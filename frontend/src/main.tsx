@@ -150,6 +150,11 @@ const M: ModuleCfg[] = [
       { label: 'Post invoice', path: id => `/invoices/${id}/post`, body: '{}' },
       { label: 'Download PDF', path: id => `/invoices/${id}/pdf`, body: '{}', method: 'GET', download: 'invoice.pdf', spec: undefined },
       { label: 'Generate GST e-invoice JSON', path: id => `/invoices/${id}/gst-einvoice`, body: '{}', spec: undefined },
+      { label: 'Register e-invoice (IRN)', path: id => `/gst/invoices/${id}/register`, body: '{}', permission: 'finance:invoice' },
+      { label: 'Cancel IRN', path: id => `/gst/invoices/${id}/cancel`, body: '{}', permission: 'finance:invoice', spec: { title: 'Cancel IRN', fields: [
+        { key: 'reason_code', label: 'Cancel reason', type: 'select', required: true, def: '1', options: [['1', 'Duplicate'], ['2', 'Data entry mistake'], ['3', 'Other']] },
+        { key: 'remark', label: 'Remark', def: '' },
+      ] } },
       { label: 'Export invoices CSV', path: () => `/invoices/export.csv?company_id=${CID()}`, body: '{}', method: 'GET', download: 'invoices.csv', spec: undefined },
       { label: 'Export invoices XLSX', path: () => `/invoices/export.xlsx?company_id=${CID()}`, body: '{}', method: 'GET', download: 'invoices.xlsx', spec: undefined },
       { label: 'Send email', path: id => `/invoices/${id}/send-email`, body: '{}', spec: { title: 'Send invoice by email', fields: [
@@ -314,6 +319,8 @@ const M: ModuleCfg[] = [
       ] } },
     ], note: 'Requires the invoice to have been posted to the GL by subledger sync.' },
     { id: 'fc-cash-flow', title: 'Cash flow', getPath: '/finance/cash-flow', empty: 'No posted cash movements yet.', note: 'Direct cash movement plus an indirect operating-profit and working-capital view.' },
+    { id: 'gstr1', title: 'GSTR-1 outward supplies', getPath: `/gst/gstr1?from_date=${today()}&to_date=${today()}`, note: 'Filing-shape JSON (B2B/B2CL/HSN sections + totals) for posted AR invoices in range; adjust dates via the API.' },
+    { id: 'gstr3b', title: 'GSTR-3B summary', getPath: `/gst/gstr3b?from_date=${today()}&to_date=${today()}`, note: 'Outward taxable value and CGST/SGST/IGST totals for posted AR invoices in range.' },
   ]},
   { id: 'sales', label: 'Sales', icon: '◍', pages: [
     { id: 'parties', title: 'Customers & vendors', getPath: '/parties', form: 'party', post: { label: 'Create party', path: '/parties', body: '{}' }, empty: 'No parties yet.' },

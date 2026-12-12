@@ -1472,6 +1472,25 @@ class ProjectTimeEntry(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class EInvoiceRecord(Base):
+    __tablename__ = "e_invoice_records"
+    __table_args__ = (UniqueConstraint("company_id", "invoice_id", name="uq_e_invoice_company_invoice"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    invoice_id: Mapped[int] = mapped_column(ForeignKey("invoices.id"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
+    payload_json: Mapped[str] = mapped_column(Text, default="")
+    irn: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    ack_no: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    ack_date: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    signed_qr_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_message: Mapped[str] = mapped_column(Text, default="")
+    registered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
 class ServiceTicket(Base):
     __tablename__ = "service_tickets"
     __table_args__ = (UniqueConstraint("company_id", "number", name="uq_service_ticket_company_number"),)

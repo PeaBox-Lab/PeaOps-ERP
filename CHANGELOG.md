@@ -1,6 +1,15 @@
 
 # Changelog
 
+## Unreleased — Phase 3 GST e-invoice IRN & GSTR exports
+### Added
+- E-invoice registration persistence (`e_invoice_records`, migration `20261212_0031`): per-invoice IRN/ack/QR/status with tenant scoping and audit events. Registration is idempotent (re-registering a registered invoice returns the stored record without a second gateway call), rejects drafts and AP invoices, and fails closed with a persisted `failed` record (409) when the gateway is unconfigured. Registered IRNs can be cancelled with a NIC reason code + remark.
+- GST gateway client (`app/services/gst_client.py`) behind `PEAOPS_GST_API_BASE_URL` / `PEAOPS_GST_API_TOKEN`; unconfigured environments never fake success. Tests mock the transport at the httpx seam — live NIC sandbox verification still requires real credentials.
+- `GET /gst/gstr1` (B2B/B2CL sections with buyer GSTIN, HSN summary, totals; registered IRNs annotated) and `GET /gst/gstr3b` (outward taxable value with CGST/SGST split for intra-state and IGST for inter-state supplies), both over posted AR invoices in a date range. Frontend: Register-IRN/Cancel-IRN actions on Invoices and GSTR-1/GSTR-3B pages under Finance core.
+
+### Changed
+- Backend suite expanded from 229 to 233 passing tests. E-way bill generation and TDS/TCS remain Phase 3 follow-ups.
+
 ## Unreleased — Phase 3 report scheduler worker
 ### Added
 - Scheduled report execution (migration `20261212_0030`): `saved_reports.next_run_at` and persisted `report_runs.result_json`. A dependency-free 5-field cron engine (`app/domain/cron_rules.py`: `*`, steps, ranges, lists, dom/dow OR semantics) and an in-process worker (`app/services/report_scheduler.py`, daemon thread started at API startup only when `PEAOPS_REPORT_SCHEDULER_ENABLED=true`, enabled in the production compose) that executes due reports through the same engine as on-demand runs, records completed/failed runs, advances or parks (`next_run_at=NULL`) broken schedules, and audits each scheduled run as actor `scheduler`.
