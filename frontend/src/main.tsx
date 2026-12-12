@@ -23,6 +23,8 @@ type PageCfg = {
   actions?: Action[]; note?: string; writePermission?: string; writePermissions?: string[];
   /** Sidebar/sub-nav grouping within a module (Finance consolidation). */
   group?: string;
+  /** Page-level read permission override (e.g. own-account MFA inside the admin-only Administration module). */
+  readPermission?: string;
   /** Prefill the create form from the loaded view record (settings pages). */
   prefill?: boolean;
 };
@@ -153,6 +155,7 @@ const DEPARTMENT_SRC = { path: () => `/hr/departments?company_id=${CID()}`, valu
 const DESIGNATION_SRC = { path: () => `/hr/designations?company_id=${CID()}`, value: 'id', label: 'code' };
 const EMPLOYEE_SRC = { path: () => `/hr/employees?company_id=${CID()}`, value: 'id', label: 'employee_code' };
 const PROJECT_SRC = { path: () => `/projects?company_id=${CID()}`, value: 'id', label: 'name' };
+const ROLE_SRC = { path: () => `/admin/roles?company_id=${CID()}`, value: 'id', label: 'name' };
 
 const M: ModuleCfg[] = [
   { id: 'finance', label: 'Finance', icon: '◉', pages: [
@@ -172,6 +175,8 @@ const M: ModuleCfg[] = [
       { label: 'Download PDF', path: id => `/invoices/${id}/pdf`, body: '{}', method: 'GET', download: 'invoice.pdf', spec: undefined },
       { label: 'Generate GST e-invoice JSON', path: id => `/invoices/${id}/gst-einvoice`, body: '{}', spec: undefined },
       { label: 'Register e-invoice (IRN)', path: id => `/gst/invoices/${id}/register`, body: '{}', permission: 'finance:invoice' },
+      { label: 'View e-invoice status (IRN)', method: 'GET', permission: 'finance:invoice', path: id => `/gst/invoices/${id}` },
+      { label: 'Download e-invoice XML', method: 'GET', download: 'e-invoice.xml', permission: 'finance:invoice', path: id => `/invoices/${id}/e-invoice.xml` },
       { label: 'Cancel IRN', path: id => `/gst/invoices/${id}/cancel`, body: '{}', permission: 'finance:invoice', spec: { title: 'Cancel IRN', fields: [
         { key: 'reason_code', label: 'Cancel reason', type: 'select', required: true, def: '1', options: [['1', 'Duplicate'], ['2', 'Data entry mistake'], ['3', 'Other']] },
         { key: 'remark', label: 'Remark', def: '' },
@@ -653,7 +658,15 @@ const M: ModuleCfg[] = [
       { key: 'assigned_to', label: 'Assigned to', def: 'admin' },
       { key: 'due_date', label: 'Due date (optional)', type: 'date' },
       { key: 'estimated_hours', label: 'Estimated hours', type: 'number', def: '16', step: 'any' },
-    ] }, note: 'Choose a project ID from the list above, then add a task.' },
+    ] }, note: 'Choose a project from the list above, then add a task.' },
+    { id: 'milestones', title: 'Milestones', getPath: '/projects', post: { label: 'Add milestone', path: (v: Record<string, string>) => `/projects/${v.project_id || '1'}/milestones`, body: '{}' }, spec: { title: 'New milestone', fields: [
+      { key: 'project_id', label: 'Project', type: 'select', required: true, asNumber: true, optionsFrom: PROJECT_SRC },
+      { key: 'name', label: 'Milestone', required: true, placeholder: 'Phase 1 sign-off' },
+      { key: 'amount', label: 'Value', type: 'number', def: '0', step: 'any' },
+      { key: 'due_date', label: 'Due date (optional)', type: 'date' },
+    ] }, actions: [
+      { label: 'List milestones', method: 'GET', permission: 'data:view', path: id => `/projects/${id}/milestones` },
+    ], note: 'Select a project row, then List milestones renders the register below; Add milestone creates one.', empty: 'No projects yet — create a project first.' },
   ]},
   { id: 'hr', label: 'HR & Payroll', icon: '◌', pages: [
     { id: 'hr-departments', title: 'Departments', getPath: '/hr/departments', post: { label: 'Create department', path: '/hr/departments', body: '{}' }, writePermission: 'hr:write', spec: { title: 'New department', fields: [
@@ -893,6 +906,7 @@ const M: ModuleCfg[] = [
       { key: 'customer_id', label: 'Customer (optional)', type: 'select', asNumber: true, optionsFrom: { ...CUSTOMER_SRC } },
       { key: 'assigned_to', label: 'Assigned to', def: '' },
     ] }, actions: [
+      { label: 'View comments', method: 'GET', permission: 'data:view', path: id => `/service/tickets/${id}/comments` },
       { label: 'Add comment', path: id => `/service/tickets/${id}/comments`, spec: { title: 'Add comment', fields: [
         { key: 'body', label: 'Comment', type: 'textarea', required: true, def: '' },
         { key: 'internal', label: 'Internal note (does not count as first response)', type: 'checkbox', def: 'false' },
@@ -923,11 +937,16 @@ const M: ModuleCfg[] = [
       { key: 'company_id', label: 'Default company ID', type: 'number', def: '1', min: 1 },
       { key: 'active', label: 'Enable SSO', type: 'checkbox', def: 'false' },
     ] }, note: 'Generic OIDC. Register the redirect URI with your identity provider.' },
-    { id: 'users', title: 'Create user', getPath: '/admin/users', post: { label: 'Create user', path: '/admin/users', body: '{}' }, spec: { title: 'New user', fields: [
-      { key: 'username', label: 'Username', required: true, def: 'finance.manager' },
-      { key: 'display_name', label: 'Display name', required: true, def: 'Finance Manager' },
+    { id: 'users', title: 'Users', getPath: '/admin/users', post: { label: 'Create user', path: '/admin/users', body: '{}' }, spec: { title: 'New user', fields: [
+      { key: 'username', label: 'Username', required: true, placeholder: 'finance.manager' },
+      { key: 'display_name', label: 'Display name', required: true, placeholder: 'Finance Manager' },
       { key: 'password', label: 'Password', required: true, type: 'password', placeholder: '12+ characters — set a real password' },
-    ] }, note: 'Passwords must be ≥ 12 characters.' },
+    ] }, actions: [
+      { label: 'Assign role', permission: 'admin:roles', path: id => `/admin/users/${id}/roles`, body: '{}', spec: { title: 'Assign role to user', fields: [
+        { key: 'role_id', label: 'Role', type: 'select', required: true, asNumber: true, optionsFrom: ROLE_SRC },
+        { key: 'approval_id', label: 'Approved role-assignment approval ID', type: 'number', required: true, min: 1 },
+      ] } },
+    ], note: 'Passwords must be ≥ 12 characters. Role assignment needs a maker-checker approval of type role_assignment approved first (Approvals page).' },
     { id: 'roles', title: 'Create role', getPath: '/admin/roles', post: { label: 'Create role', path: '/admin/roles', body: '{}' }, spec: { title: 'New role', fields: [
       { key: 'code', label: 'Code', required: true, def: 'finance_manager' },
       { key: 'name', label: 'Role name', required: true, def: 'Finance Manager' },
@@ -942,9 +961,22 @@ const M: ModuleCfg[] = [
       { key: 'expected_version', label: 'Expected version', type: 'number', required: true, def: '1', min: 1 },
       { key: 'reason', label: 'Reason', required: true, def: 'Approved after review' },
     ] } }], note: 'Maker-checker enforced: approver ≠ requester.' },
-    { id: 'mfa', title: 'MFA (TOTP)', getPath: '/auth/mfa/setup', actions: [{ label: 'Verify & enable MFA', path: () => '/auth/mfa/verify', body: '{}', query: true, spec: { title: 'Verify MFA', query: true, fields: [
-      { key: 'code', label: '6-digit code', required: true, def: '', placeholder: '123456' },
-    ] } }], note: 'Copy the secret into your authenticator, then verify. Setup applies to your signed-in account.' },
+    { id: 'mfa', title: 'MFA (TOTP)', getPath: '/auth/mfa/setup', readPermission: 'data:view', actions: [
+      { label: 'Verify & enable MFA', path: () => '/auth/mfa/verify', body: '{}', query: true, permission: 'data:write', spec: { title: 'Verify MFA', query: true, fields: [
+        { key: 'code', label: '6-digit code', required: true, def: '', placeholder: '123456' },
+      ] } },
+      { label: 'Reset MFA (re-auth)', path: () => '/auth/mfa/reset', body: '{}', query: true, permission: 'data:write', spec: { title: 'Reset MFA — confirm your password', query: true, fields: [
+        { key: 'current_password', label: 'Current password', type: 'password', required: true, placeholder: 'Re-enter your password to disable MFA' },
+      ] } },
+    ], note: 'Your own authenticator setup (visible to every signed-in user). Viewing generates a pending secret; copy it, then Verify. Reset requires your password and revokes your other sessions.' },
+    { id: 'bulk-import', title: 'Bulk import', writePermission: 'super_admin:*', post: { label: 'Import CSV', path: (v: Record<string, string>) => `/admin/bulk-import?company_id=${CID()}&entity=${v.entity || 'items'}`, body: '{}' }, spec: { title: 'Bulk import (super-admin)', fields: [
+      { key: 'entity', label: 'Entity', type: 'select', required: true, def: 'items', options: [['items', 'Items (sku,name,unit)'], ['parties', 'Parties (party_type,code,name,credit_limit)']] },
+      { key: 'csv_text', label: 'CSV text', type: 'textarea', required: true, placeholder: 'sku,name,unit\nWIDGET-1,Widget,EA' },
+    ] }, note: 'Super-admin only (backend enforces super_admin:*). Duplicates are skipped and reported.' },
+    { id: 'dsr', title: 'Privacy / DSR', writePermission: 'super_admin:*', actions: [
+      { label: 'Export user data (JSON)', method: 'GET', download: 'dsr-export.json', permission: 'super_admin:*', path: id => `/dsr/export?company_id=${CID()}&username=${encodeURIComponent(id)}` },
+      { label: 'Disable + lock user (DSR delete)', permission: 'super_admin:*', path: id => `/dsr/delete?company_id=${CID()}&username=${encodeURIComponent(id)}`, body: '{}' },
+    ], note: 'Super-admin only. Type the username in the Record ID field, then Run. Delete disables and locks the account and revokes its sessions (the system admin is protected by the backend).' },
   ]},
   { id: 'integrate', label: 'Integrations', icon: '⇄', pages: [
     { id: 'pw-connection', title: 'PeaWork connection', getPath: '/integrations/peawork/connections', prefill: true, empty: 'No PeaWork connection configured.',
@@ -1244,9 +1276,16 @@ function App() {
   if (!session) return <Login onLogin={() => setSession(loadSession())} />;
   if (session.mustChangePassword) return <ForcePasswordChange onChanged={() => setSession(loadSession())} />;
 
-  const visibleModules = MODULES.filter(m => hasPermission(session, moduleReadPermission(m.id)));
+  const pageVisible = (m: ModuleCfg, p: PageCfg) =>
+    hasPermission(session, moduleReadPermission(m.id)) || (!!p.readPermission && hasPermission(session, p.readPermission));
+  const visibleModules = MODULES
+    .map(m => ({ ...m, pages: m.pages.filter(p => pageVisible(m, p)) }))
+    .filter(m => m.pages.length > 0);
   const activeModule = route.module !== 'dashboard' ? visibleModules.find(m => m.id === route.module) : undefined;
   const activePage = activeModule?.pages.find(p => p.id === route.page);
+  const rawModule = MODULES.find(m => m.id === route.module);
+  const rawPage = rawModule?.pages.find(p => p.id === route.page);
+  const forbidden = !!rawPage && !!rawModule && !pageVisible(rawModule, rawPage);
 
   return (<div className="appShell">
     {navOpen && <button className="navScrim" aria-label="Close navigation" onClick={() => setNavOpen(false)} />}
@@ -1282,7 +1321,8 @@ function App() {
       {route.module === 'admin' && route.page === 'add-company' && <AddCompanyForm />}
       {route.module === 'search' && <SearchResults query={safeDecode(route.page)} />}
       {activeModule && activePage && <EntityPage key={`${activeModule.id}/${activePage.id}/${session.companyId}`} page={activePage} record={route.record} moduleLabel={activeModule.label} initialTab={route.query.tab} />}
-      {activeModule && !activePage && route.page && <section className="panel"><h2>Page not found</h2><p className="muted">“{route.page}” does not exist in {activeModule.label}. <a href={`#/${activeModule.id}/${activeModule.pages[0]?.id}`}>Open {activeModule.pages[0]?.title} →</a></p></section>}
+      {forbidden && <section className="panel"><h2>Not permitted</h2><p className="muted">Your role cannot open “{rawPage?.title}”. <a href="#/dashboard">Go to overview →</a></p></section>}
+      {activeModule && !activePage && route.page && !forbidden && <section className="panel"><h2>Page not found</h2><p className="muted">“{route.page}” does not exist in {activeModule.label}. <a href={`#/${activeModule.id}/${activeModule.pages[0]?.id}`}>Open {activeModule.pages[0]?.title} →</a></p></section>}
       {activeModule && !route.page && <section className="panel"><h2>{activeModule.label}</h2><p className="muted">Choose a page above.</p></section>}
       {!activeModule && route.module !== 'dashboard' && route.module !== 'search' && <section className="panel"><h2>Page not found</h2><p className="muted">Unknown module “{route.module}”. <a href="#/dashboard">Go to overview →</a></p></section>}
     </main>

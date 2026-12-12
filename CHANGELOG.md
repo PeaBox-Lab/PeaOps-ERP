@@ -1,6 +1,20 @@
 
 # Changelog
 
+## Unreleased — UI revamp iteration 5 (admin/residual homes)
+Screenshots: `docs/audit/ui-revamp-screens/iter5/`.
+
+### Added
+- **Own-account MFA for everyone**: per-page `readPermission` — the MFA (TOTP) page is now visible to any signed-in user (`data:view`) inside the otherwise admin-only Administration module, sidebar/sub-nav/search filter per page, and deep links to a forbidden page render a proper "Not permitted" panel. Added **Reset MFA (re-auth)** (password confirmation; revokes other sessions).
+- **Assign role** action on Users (role select + approved `role_assignment` approval id, `admin:roles`).
+- **Bulk import** page (super-admin): import items/parties CSV from a textarea. Backend now accepts both the legacy raw-string body (existing tests unchanged) and a JSON `{entity, csv_text}` object; regression tests for both.
+- **Privacy / DSR** page (super-admin): export user data JSON download; disable+lock user (DSR delete) with session revocation.
+- **Milestones page** (Projects): create milestones and list a project's register into the result panel.
+- **Service tickets**: View comments (result panel). **Invoices**: View e-invoice status (IRN) and Download e-invoice XML actions.
+
+### Tests
+Backend **249 passed** (247 + 2 bulk-import body-shape regressions). Playwright 11/11 live; Iter-5 screenshot QA covers MFA reset, bulk-import/DSR pages, milestones, ticket comments, IRN status/XML actions.
+
 ## Unreleased — UI revamp iteration 4 (form engine + buried endpoints)
 Screenshots: `docs/audit/ui-revamp-screens/iter4/`.
 

@@ -2259,7 +2259,12 @@ def dsr_delete(company_id: int, username: str, db: Session = Depends(get_db), pr
     return {"deleted": True, "username": username}
 
 @router.post("/admin/bulk-import")
-def bulk_import(company_id: int, entity: str, csv_text: str = Body(...), db: Session = Depends(get_db), principal=Depends(require_permission("super_admin:*"))):
+def bulk_import(company_id: int, entity: str, csv_text: str | dict = Body(...), db: Session = Depends(get_db), principal=Depends(require_permission("super_admin:*"))):
+    # The web UI posts a JSON object {"entity": ..., "csv_text": ...}; API
+    # clients historically posted the raw CSV string. Accept both.
+    if isinstance(csv_text, dict):
+        entity = str(csv_text.get("entity") or entity)
+        csv_text = str(csv_text.get("csv_text") or "")
     supported_entities = {"items", "parties"}
     if entity not in supported_entities:
         raise HTTPException(400, f"Unsupported entity {entity}: only items and parties can be imported")

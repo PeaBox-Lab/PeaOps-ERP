@@ -1,0 +1,8 @@
+MFA reset action: true
+bulk-import page h1: true (Bulk import)
+dsr page h1: true (Privacy / DSR)
+milestones h1: true
+ticket View comments action: true
+IRN status action: true
+e-invoice XML action: true
+unknown admin page -> not-exist panel: true

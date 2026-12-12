@@ -115,10 +115,12 @@ below under "Residual".
   compose validation, repository check. CHANGELOG/README/roadmap updated.
 
 ## Residual (not yet built — honest list)
-- MFA reset page + own-account MFA visibility for non-admins; assign-role
-  action on Users; bulk-import and DSR pages (Administration, super-admin).
-- Milestones as their own list/edit page; service-ticket comment thread read
-  view; IRN/e-way status views; project-tasks listing real tasks of a project.
+- Iteration 5 (2026-12-13) closed: own-account MFA + reset (per-page
+  `readPermission`), assign-role, bulk-import page (JSON+raw bodies), DSR
+  page, Milestones page, ticket comments read, IRN status + e-invoice XML.
+  Evidence: `docs/audit/ui-revamp-screens/iter5/`, backend 249 passed.
+- Still open: project-tasks listing real tasks of a selected project
+  (page currently lists projects + add-task form); e-way bill status view.
 - Remaining raw-ID fields without a source registry entry (e.g. transporter,
   approval `expected_version` auto-fill, BOM component lines inline).
 - Dashboard alerts strip (pending approvals/reorder/overdue counts) and
