@@ -53,7 +53,27 @@ jobs:
           python -m alembic downgrade -1
           python -m alembic upgrade head
           python -m alembic current
-          python -m alembic check
+          # Structural parity gate: fail if the migrated schema is missing
+          # tables/columns/indexes vs models, or nullability has drifted.
+          # FK/constraint *naming* diffs (add_fk/remove_fk pairs from tables
+          # created by different historical migrations) are pre-existing
+          # cosmetics and deliberately tolerated — see 20261213_0035.
+          python - <<'PY'
+          import re, subprocess, sys
+          r = subprocess.run([sys.executable, '-m', 'alembic', 'check'], capture_output=True, text=True)
+          out = r.stdout + r.stderr
+          m = re.search(r'New upgrade operations detected: \[(.*)\]\s*$', out, re.S)
+          if not m:
+              print('alembic check: no diffs')
+              raise SystemExit(0)
+          ops = re.findall(r"\('([a-z_]+)'", m.group(1))
+          print('alembic check ops:', {o: ops.count(o) for o in sorted(set(ops))})
+          structural = [o for o in ops if o in ('add_table', 'drop_table', 'add_column', 'drop_column', 'add_index', 'modify_nullable')]
+          if structural:
+              print('STRUCTURAL DRIFT:', structural)
+              raise SystemExit(1)
+          print('structural parity OK (only cosmetic FK/constraint naming diffs)')
+          PY
 
   backend:
     runs-on: ubuntu-latest

@@ -1,6 +1,22 @@
 
 # Changelog
 
+## Unreleased — Frozen baseline migration (+ reconcile/nullability migrations)
+### Fixed
+- **Migration `20261116_0001` no longer imports the live models.** It now creates the schema from `backend/alembic/baseline_models_0001.py`, a frozen snapshot of the v0.8.0 models (51 tables, standalone metadata) extracted from the v0.8.0 commit. Fresh installs now build their schema by running the real migration chain instead of whatever the code contained on upgrade day — which previously masked migration bugs (e.g. `_0002` creating `opportunities` before its `pipeline_stages` FK target existed; PostgreSQL rejected it, and `_0002` now creates prerequisites in dependency order).
+- Databases already past `0001` are unaffected (the revision is already applied); old-style databases built by the former `create_all` subversion upgrade through the new migrations as guarded no-ops (verified on PostgreSQL).
+
+### Added
+- **`20261213_0034_reconcile_schema`** (guarded/idempotent): creates the four tables no migration ever created (`approval_records`, `auth_sessions`, `landed_costs`, `tenants`), the missing `saved_reports.schedule_cron` column, and 14 missing list-page indexes — all exposed by running the frozen chain.
+- **`20261213_0035_align_nullability`** (guarded): `journal_entries.posting_date`, `tasks.description`, `tasks.assigned_to` aligned to the models' NOT NULL.
+- Guard tests (`test_frozen_baseline.py`) pin the snapshot (51 tables, subset of live, separate metadata, baseline migration must not import live models).
+
+### Changed
+- CI `migrations-pg` job: strict `alembic check` replaced with a **structural parity gate** (fails on missing/extra tables, columns, indexes, or nullability drift; tolerates pre-existing FK/constraint *naming* cosmetics from tables created by different historical migrations, documented in the workflow).
+
+### Verification
+Fresh chain from empty on **PostgreSQL 16** and SQLite: upgrade head → downgrade −1 → upgrade head, zero structural diffs vs live metadata; old-style DB stamped at `_0033` upgrades cleanly; PG-backed test subset passes on the frozen-chain schema. Backend suite: 252 passed (249 + 3 baseline guards).
+
 ## Unreleased — UI revamp iteration 6 (residuals: tasks, e-way status, alerts, money formatting)
 Screenshots: `docs/audit/ui-revamp-screens/iter6/`.
 

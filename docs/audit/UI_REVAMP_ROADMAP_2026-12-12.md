@@ -129,8 +129,10 @@ below under "Residual".
 - Dashboard alerts strip (pending approvals/reorder/overdue counts) and
   per-widget error states; DataTable money/date column formatting and
   server-side paging.
-- Frozen baseline migration, Redis rate limiting, HA/PITR runbooks (backend
-  roadmap, unchanged).
+- Frozen baseline migration ✅ done 2026-12-13 (see CHANGELOG: v0.8.0 snapshot
+  in `backend/alembic/baseline_models_0001.py`, reconcile `_0034`, nullability
+  `_0035`; fresh PG16 + SQLite chains verified, old-style DB upgrade path
+  verified). Redis rate limiting, HA/PITR runbooks remain (backend roadmap).
 
 ## Compatibility rule
 Page IDs and hash shapes never break: renames are display-only, merges keep

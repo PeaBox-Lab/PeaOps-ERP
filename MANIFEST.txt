@@ -14,6 +14,7 @@
 ./backend/.dockerignore
 ./backend/.env.example
 ./backend/alembic.ini
+./backend/alembic/baseline_models_0001.py
 ./backend/alembic/env.py
 ./backend/alembic/script.py.mako
 ./backend/alembic/versions/20261116_0001_baseline.py
@@ -39,6 +40,8 @@
 ./backend/alembic/versions/20261212_0031_einvoice_records.py
 ./backend/alembic/versions/20261212_0032_eway_tds.py
 ./backend/alembic/versions/20261212_0033_report_delivery.py
+./backend/alembic/versions/20261213_0034_reconcile_schema.py
+./backend/alembic/versions/20261213_0035_align_nullability.py
 ./backend/app/__init__.py
 ./backend/app/api/__init__.py
 ./backend/app/api/finance_routes.py
@@ -99,6 +102,7 @@
 ./backend/tests/test_e2e_pilot.py
 ./backend/tests/test_finance_core.py
 ./backend/tests/test_finance_rules.py
+./backend/tests/test_frozen_baseline.py
 ./backend/tests/test_gst_compliance.py
 ./backend/tests/test_gst_tds_eway.py
 ./backend/tests/test_hardening_flows.py

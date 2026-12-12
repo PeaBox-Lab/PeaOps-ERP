@@ -19,7 +19,7 @@ REQUIRED = [
     '.github/workflows/release.yml', '.github/dependabot.yml',
     'backend/alembic.ini', 'backend/alembic/env.py',
     'backend/requirements.lock', 'backend/requirements.runtime.lock',
-    'backend/alembic/versions/20261116_0001_baseline.py',
+    'backend/alembic/versions/20261116_0001_baseline.py', 'backend/alembic/baseline_models_0001.py',
     'deployment/server/docker-compose.production.yml',
     'deployment/server/docker-compose.monitoring.yml',
     'deployment/server/install.sh', 'deployment/server/install.ps1',
