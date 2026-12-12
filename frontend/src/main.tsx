@@ -21,6 +21,8 @@ type PageCfg = {
   form?: TypedFormKind;
   spec?: FormSpec;
   actions?: Action[]; note?: string; writePermission?: string; writePermissions?: string[];
+  /** Sidebar/sub-nav grouping within a module (Finance consolidation). */
+  group?: string;
   /** Prefill the create form from the loaded view record (settings pages). */
   prefill?: boolean;
 };
@@ -1014,7 +1016,81 @@ const M: ModuleCfg[] = [
   ]},
 ];
 
-const MODULES = M;
+/* ---------- IA consolidation (2026-12-12): one Finance module ----------
+   Finance core + Consolidation & Treasury fold into Finance with sidebar
+   groups. Page IDs are unchanged; retired hashes (finance-core/*,
+   finance-ops/*) alias to finance/<pageId> in parseHash, forever. Two exact
+   duplicate list pages (journal/invoice reversals) fold into their canonical
+   pages — the Journal and Invoices pages carry the Reverse actions. */
+const FINANCE_GROUP_OF: Record<string, string> = {
+  accounts: 'Accounting & GL', journal: 'Accounting & GL', 'trial-balance': 'Accounting & GL',
+  'fiscal-periods': 'Accounting & GL', 'fc-cash-flow': 'Accounting & GL', 'fc-sync': 'Accounting & GL',
+  consolidation: 'Accounting & GL', 'number-sequences': 'Accounting & GL', 'posting-profiles': 'Accounting & GL',
+  invoices: 'Receivables & payables', 'ap-invoices': 'Receivables & payables', payments: 'Receivables & payables',
+  'fc-notes': 'Receivables & payables', ageing: 'Receivables & payables',
+  'bank-accounts': 'Banking & treasury', 'bank-recon': 'Banking & treasury',
+  'fc-statement-lines': 'Banking & treasury', 'fc-recon-workbench': 'Banking & treasury', treasury: 'Banking & treasury',
+  'fc-budgets': 'Budgets, FX & assets', 'fc-variance': 'Budgets, FX & assets', 'fc-currencies': 'Budgets, FX & assets',
+  'fc-rates': 'Budgets, FX & assets', 'fc-fx': 'Budgets, FX & assets', 'fixed-assets': 'Budgets, FX & assets', 'price-lists': 'Budgets, FX & assets',
+  gstr1: 'India tax (GST / TDS)', gstr3b: 'India tax (GST / TDS)', 'tds-rates': 'India tax (GST / TDS)', 'tds-summary': 'India tax (GST / TDS)',
+};
+const FINANCE_GROUP_ORDER = ['Accounting & GL', 'Receivables & payables', 'Banking & treasury', 'Budgets, FX & assets', 'India tax (GST / TDS)'];
+const FOLDED_INTO = new Set(['fc-journal-reversals', 'fc-invoice-reversals']);
+const TITLE_OVERRIDES: Record<string, string> = {
+  users: 'Users', roles: 'Roles', parties: 'Customers & suppliers',
+  'ap-invoices': 'Supplier invoices', 'fc-sync': 'Subledger → GL sync',
+};
+
+function buildModules(): ModuleCfg[] {
+  const byId = new Map(M.map(m => [m.id, m]));
+  const fin = byId.get('finance');
+  if (!fin) return M;
+  const extra = [...(byId.get('finance-core')?.pages ?? []), ...(byId.get('finance-ops')?.pages ?? [])]
+    .filter(p => !FOLDED_INTO.has(p.id));
+  let pages: PageCfg[] = [...fin.pages, ...extra]
+    .map(p => ({ ...p, title: TITLE_OVERRIDES[p.id] ?? p.title, group: FINANCE_GROUP_OF[p.id] ?? p.group }))
+    .sort((a, b) => {
+      const ga = FINANCE_GROUP_ORDER.indexOf(a.group ?? ''); const gb = FINANCE_GROUP_ORDER.indexOf(b.group ?? '');
+      return (ga < 0 ? 99 : ga) - (gb < 0 ? 99 : gb);
+    });
+  // Number sequences gained a list endpoint in the revamp: show the register.
+  pages = pages.map(p => p.id === 'number-sequences' && !p.getPath ? { ...p, getPath: '/number-sequences' } : p);
+  // Posting profiles were API-only (silent prerequisite for integrated GL posting).
+  pages.push({ id: 'posting-profiles', title: 'Posting profiles', group: 'Accounting & GL', getPath: '/integration/posting-profiles', empty: 'No posting profiles yet — integrated invoicing and subledger sync need a sales/procurement profile.',
+    post: { label: 'Create posting profile', path: '/integration/posting-profiles' },
+    spec: { title: 'New posting profile', fields: [
+      { key: 'profile_type', label: 'Profile type', required: true, type: 'select', options: [['sales', 'Sales (receivables → GL)'], ['procurement', 'Procurement (payables → GL)']] },
+      { key: 'receivable_account_id', label: 'Receivable account (sales)', type: 'select', asNumber: true, optionsFrom: ACCOUNT_SRC },
+      { key: 'revenue_account_id', label: 'Revenue account (sales)', type: 'select', asNumber: true, optionsFrom: ACCOUNT_SRC },
+      { key: 'cogs_account_id', label: 'COGS account (sales)', type: 'select', asNumber: true, optionsFrom: ACCOUNT_SRC },
+      { key: 'payable_account_id', label: 'Payable account (procurement)', type: 'select', asNumber: true, optionsFrom: ACCOUNT_SRC },
+      { key: 'expense_account_id', label: 'Expense account (procurement)', type: 'select', asNumber: true, optionsFrom: ACCOUNT_SRC },
+      { key: 'inventory_account_id', label: 'Inventory account (both)', type: 'select', asNumber: true, optionsFrom: ACCOUNT_SRC },
+    ] } });
+  const financeModule: ModuleCfg = { ...fin, pages };
+  const out: ModuleCfg[] = [];
+  for (const m of M) {
+    if (m.id === 'finance') out.push(financeModule);
+    else if (m.id === 'finance-core' || m.id === 'finance-ops') continue;
+    else if (m.id === 'sales') out.push({ ...m, pages: [...m.pages, { id: 'deliveries', title: 'Sales deliveries', getPath: '/sales-deliveries', empty: 'No sales deliveries yet.' }] });
+    else if (m.id === 'procurement') out.push({ ...m, pages: [...m.pages, { id: 'goods-receipts', title: 'Goods receipts', getPath: '/goods-receipts', empty: 'No goods receipts yet.' }] });
+    else if (m.id === 'reports') out.push({ ...m, pages: [...m.pages, { id: 'report-runs', title: 'Report runs', getPath: '/reports/runs', empty: 'No report runs yet — run a report or schedule one.' }] });
+    else out.push(m);
+  }
+  return out;
+}
+const MODULES = buildModules();
+
+/** Retired module/page hashes → canonical finance/<pageId> (record + query preserved by parseHash). */
+const HASH_ALIASES: Record<string, string> = Object.fromEntries([
+  ...['fc-currencies', 'fc-rates', 'fc-fx', 'fc-budgets', 'fc-variance', 'fc-sync', 'fc-statement-lines',
+    'fc-recon-workbench', 'fc-notes', 'fc-cash-flow', 'gstr1', 'gstr3b', 'tds-rates', 'tds-summary']
+    .map(id => [`finance-core/${id}`, `finance/${id}`] as const),
+  ['finance-core/fc-journal-reversals', 'finance/journal'],
+  ['finance-core/fc-invoice-reversals', 'finance/invoices'],
+  ['finance-ops/consolidation', 'finance/consolidation'],
+  ['finance-ops/treasury', 'finance/treasury'],
+]);
 
 const hasPermission = (session: Session | null, permission: string): boolean => {
   // Mirror backend authorize(): super_admin:* passes everything, admin:*
@@ -1079,7 +1155,9 @@ function parseHash(): Route {
   const query: Record<string, string> = {};
   if (queryPart) new URLSearchParams(queryPart).forEach((v, k) => { query[k] = v; });
   if (!pathPart) return { module: 'dashboard', page: '', query };
-  const [module, page, record] = pathPart.split('/');
+  const [moduleRaw, pageRaw, record] = pathPart.split('/');
+  const alias = HASH_ALIASES[`${moduleRaw}/${pageRaw ?? ''}`];
+  const [module, page] = alias ? alias.split('/') : [moduleRaw, pageRaw ?? ''];
   return { module, page: page ?? '', record, query };
 }
 
@@ -1160,7 +1238,7 @@ function App() {
           <a href="#/admin/add-company" aria-current={route.module === 'admin' && route.page === 'add-company' ? 'page' : undefined} className={route.module === 'admin' && route.page === 'add-company' ? 'active' : ''}><span aria-hidden="true">+</span>Add company</a>
         )}
         <SearchBox onSubmit={q => { window.location.hash = `#/search/${encodeURIComponent(q)}`; }} />
-        {visibleModules.map(m => <details key={m.id} className="navGroup" open={route.module === m.id}><summary>{m.label}</summary>{m.pages.map(p => <a key={p.id} href={`#/${m.id}/${p.id}`} aria-current={route.module === m.id && route.page === p.id ? 'page' : undefined} className={route.module === m.id && route.page === p.id ? 'active' : ''}>{p.title}</a>)}</details>)}
+        {visibleModules.map(m => <details key={m.id} className="navGroup" open={route.module === m.id}><summary>{m.label}</summary>{[...new Set(m.pages.map(p => p.group ?? ''))].map(g => <div key={g || '_'}>{g && <p className="navGroupLabel">{g}</p>}{m.pages.filter(p => (p.group ?? '') === g).map(p => <a key={p.id} href={`#/${m.id}/${p.id}`} aria-current={route.module === m.id && route.page === p.id ? 'page' : undefined} className={route.module === m.id && route.page === p.id ? 'active' : ''}>{p.title}</a>)}</div>)}</details>)}
       </nav>
       <div className="sideFooter"><div className="who"><b>{session.username}</b><small>Company #{session.companyId}</small></div><button className="textBtn" onClick={() => { void logout().then(() => setSession(null)); }}>Sign out →</button></div>
     </aside>

@@ -2,6 +2,8 @@ import { test, expect, type Page } from '@playwright/test';
 
 const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:8080';
 
+let sessionJson = '';
+
 async function signIn(page: Page) {
   await page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('text=Welcome back')).toBeVisible();
@@ -11,7 +13,36 @@ async function signIn(page: Page) {
   await expect(page.locator('text=COMMAND CENTER')).toBeVisible({ timeout: 15_000 });
 }
 
-test.beforeEach(async ({ page }) => { await signIn(page); });
+test.beforeAll(async ({ request }) => {
+  // One API login for the whole suite: per-test UI sign-ins trip the login
+  // rate limiter (10/min) when the suite runs back-to-back. The dedicated
+  // sign-in-screen test below still covers the real UI login flow.
+  const res = await request.post(`${BASE}/api/v1/auth/login`, {
+    data: { company_id: 1, username: 'admin', password: 'Admin@123456' },
+  });
+  expect(res.ok()).toBeTruthy();
+  const body = await res.json();
+  sessionJson = JSON.stringify({
+    token: body.access_token, refresh: body.refresh_token, companyId: 1,
+    username: 'admin', permissions: body.permissions,
+    expiresAt: Date.now() + body.expires_in * 1000, mustChangePassword: !!body.must_change_password,
+  });
+});
+
+test.beforeEach(async ({ page }) => {
+  await page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
+  await page.evaluate((s: string) => localStorage.setItem('peaops.session.v1', s), sessionJson);
+  await page.goto(`${BASE}/#/dashboard`, { waitUntil: 'domcontentloaded' });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.locator('text=COMMAND CENTER')).toBeVisible({ timeout: 15_000 });
+});
+
+test('sign-in screen works with the UI', async ({ browser }) => {
+  const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
+  const page = await ctx.newPage();
+  await signIn(page);
+  await ctx.close();
+});
 
 test('invoice detail shows totals', async ({ page }) => {
   await page.goto(`${BASE}/#/finance/invoices`, { waitUntil: 'domcontentloaded' });
@@ -73,6 +104,19 @@ test('PeaWork integration pages are reachable', async ({ page }) => {
   await expect(page.locator('h1:has-text("Payroll bridges")')).toBeVisible();
   await page.goto(`${BASE}/#/integrate/pw-claims`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('h1:has-text("Expense bridges")')).toBeVisible();
+});
+
+test('legacy finance-core hashes alias into the merged Finance module', async ({ page }) => {
+  await page.goto(`${BASE}/#/finance-core/fc-budgets`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('h1:has-text("Budgets")')).toBeVisible();
+  await page.goto(`${BASE}/#/finance/fc-budgets`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('h1:has-text("Budgets")')).toBeVisible();
+  await page.goto(`${BASE}/#/finance-ops/treasury`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('h1:has-text("Treasury accounts")')).toBeVisible();
+  await page.goto(`${BASE}/#/finance/posting-profiles`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('h1:has-text("Posting profiles")')).toBeVisible();
+  await page.goto(`${BASE}/#/sales/deliveries`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('h1:has-text("Sales deliveries")')).toBeVisible();
 });
 
 test('service desk page is reachable', async ({ page }) => {

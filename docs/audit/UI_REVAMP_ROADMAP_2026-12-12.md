@@ -60,7 +60,16 @@ sign-in found by screenshot QA and fixed. Company switch preserves route.
 - Topbar page-search combobox searching the page registry + entity hits.
 - Company name always visible in topbar; switch preserves current route.
 
-### Iteration 3 — EntityPage v2 + DataTable v2
+### Iteration 3 — EntityPage v2 + DataTable v2 ✅ done 2026-12-12 (with Iteration 5 IA merge)
+Detail drawer + GET result panel landed in Iteration 2; DataTable human
+headers/union keys/skeletons/keyboard selection in Iteration 1. The Finance
+IA consolidation (formerly Iteration 5) also landed here: one Finance module
+with 5 groups, permanent hash aliases, duplicate reversal pages folded, and
+posting-profiles/deliveries/goods-receipts/report-runs pages wired to the new
+list endpoints. Evidence: `docs/audit/ui-revamp-screens/iter3/`, Playwright
+11/11 (incl. alias-contract test).
+
+### Iteration 3 detail
 - Selected-row highlight + sticky "selected record" chip; record segment opens
   a detail drawer (fields + actions) instead of a hidden ID; row kebab actions
   for the common operations; exports as header buttons.

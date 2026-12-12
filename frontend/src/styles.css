@@ -131,3 +131,6 @@ td{font-variant-numeric:tabular-nums}
 .detailGrid dt{font-size:11px;letter-spacing:.6px;text-transform:uppercase;color:var(--muted);font-weight:700}
 .detailGrid dd{margin:2px 0 0;font-size:13px;word-break:break-word}
 @media(max-width:640px){.topCompany{margin-left:0}.pageSearch,.pageSearch input{width:100%}}
+
+/* ===== UI revamp iteration 3: Finance sidebar groups ===== */
+.navGroupLabel{font-size:10px;letter-spacing:1.2px;color:#8fb8a0;margin:10px 10px 3px;font-weight:800;text-transform:uppercase}

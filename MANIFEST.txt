@@ -186,8 +186,13 @@
 ./docs/audit/ui-revamp-screens/iter2/04-payslips.png
 ./docs/audit/ui-revamp-screens/iter2/05-not-found.png
 ./docs/audit/ui-revamp-screens/iter2/qa-notes.txt
+./docs/audit/ui-revamp-screens/iter3/01-finance-merged.png
+./docs/audit/ui-revamp-screens/iter3/02-alias-budgets.png
+./docs/audit/ui-revamp-screens/iter3/03-report-runs.png
+./docs/audit/ui-revamp-screens/iter3/qa-notes.txt
 ./docs/audit/ui-revamp-screens/screenshot-iter1.mjs
 ./docs/audit/ui-revamp-screens/screenshot-iter2.mjs
+./docs/audit/ui-revamp-screens/screenshot-iter3.mjs
 ./docs/audit/UI_REVAMP_ROADMAP_2026-12-12.md
 ./docs/audit/USABILITY_AUDIT.md
 ./docs/FEATURE_CATALOG.md

@@ -1,6 +1,17 @@
 
 # Changelog
 
+## Unreleased — UI revamp iteration 3 (one Finance module, IA consolidation)
+Screenshots: `docs/audit/ui-revamp-screens/iter3/`.
+
+### Changed
+- **Finance / Finance core / Consolidation & Treasury are now one Finance module** with sidebar groups: Accounting & GL, Receivables & payables, Banking & treasury, Budgets/FX & assets, India tax (GST/TDS). Every retired hash still works forever: `finance-core/<page>` and `finance-ops/<page>` alias to `finance/<page>` (record segment preserved), and the two exact-duplicate reversal pages fold into Journal entries / Invoices (which carry the Reverse actions). Page IDs unchanged; no feature dropped.
+- Display renames for consistency: Users/Roles (were verb titles "Create user/role"), Customers & suppliers, Supplier invoices.
+- Number sequences now shows its register (list endpoint added in iteration 1); new pages surface previously invisible documents: **Posting profiles** (with a create form — the silent prerequisite for integrated GL posting), **Sales deliveries**, **Goods receipts**, **Report runs**.
+
+### Tests
+New e2e alias-contract test (legacy and canonical hashes both resolve; new pages render). Playwright suite uses one API login + injected session (per-test UI sign-ins tripped the login rate limiter) with a dedicated UI sign-in test: **11/11 passed** live in ~14s.
+
 ## Unreleased — UI revamp iteration 2 (router v2, shell, detail drawer)
 Screenshots: `docs/audit/ui-revamp-screens/iter2/`.
 

@@ -1,0 +1,13 @@
+group "Accounting & GL" in sidebar: true
+group "Receivables & payables" in sidebar: true
+group "Banking & treasury" in sidebar: true
+group "Budgets, FX & assets" in sidebar: true
+group "India tax (GST / TDS)" in sidebar: true
+old Finance core label gone: true
+alias fc-budgets -> budgets h1: true url=https://localhost/#/finance-core/fc-budgets
+alias journal-reversals -> Journal entries h1: true
+posting-profiles rendered: true url=/finance/posting-profiles
+number-sequences rendered: true url=/finance/number-sequences
+deliveries rendered: true url=/sales/deliveries
+goods-receipts rendered: true url=/procurement/goods-receipts
+report-runs rendered: true url=/reports/report-runs
