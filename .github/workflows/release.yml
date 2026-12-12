@@ -23,7 +23,7 @@ jobs:
             -x '.git/*' \
                '*.env' 'deployment/server/.env' 'deployment/server/.env.production' \
                'deployment/server/certs/*' 'deployment/server/backups/*' \
-               '*.log' '*__pycache__*' '*.pyc' 'node_modules/*' 'frontend/test-results/*'
+               '*.log' '*.key' '*.pem' '*.dump' '*.dump.enc' '*__pycache__*' '*.pyc' 'node_modules/*' 'frontend/test-results/*'
       - name: Generate SPDX SBOM
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:

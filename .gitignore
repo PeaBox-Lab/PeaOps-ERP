@@ -11,3 +11,6 @@ dist/
 *.log
 backups/
 deployment/server/certs/
+frontend/test-results/
+*.dump
+*.dump.enc

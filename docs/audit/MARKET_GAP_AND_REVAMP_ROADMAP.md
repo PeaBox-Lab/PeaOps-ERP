@@ -376,6 +376,13 @@ runs email persisted results (`delivery_status` sent/skipped/failed,
 `20261212_0033`); payroll statutory summary + per-employee register
 (PF/ESI/PT/TDS, UAN/PAN) for challan preparation. Suite at 242 tests.
 
+**Done later 2026-12-12 (container hardening + cleanup):** all images
+digest-pinned (Dependabot docker), `no-new-privileges` everywhere,
+API `cap_drop: [ALL]` + read-only rootfs, web/proxy read-only with tmpfs,
+per-service resource limits; orphan insecure compose and tracked debug
+scripts deleted (repository check now rejects `_*.py` debug files),
+MANIFEST regenerated. Runtime proof is the next CI e2e run.
+
 **Done later 2026-12-12 (Phase 4 release evidence):** PostgreSQL migration
 CI job (upgrade/downgrade/upgrade + `alembic check`, no `create_all`),
 k6 write-path gate and backup/restore-drill CI jobs, hashed lockfiles

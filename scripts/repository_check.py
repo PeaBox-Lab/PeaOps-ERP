@@ -68,6 +68,8 @@ def main() -> None:
         name = path.name
         if path.suffix in forbidden_suffixes or '__pycache__' in path.parts:
             raise SystemExit(f'Forbidden generated/secret file committed: {rel}')
+        if path.name.startswith('_') and path.suffix == '.py' and path.name != '__init__.py':
+            raise SystemExit(f'Forbidden debug script committed: {rel}')
         if name == '.env' or (name.startswith('.env.') and name not in allowed_env_examples):
             raise SystemExit(f'Forbidden .env file committed: {rel}')
         if rel.startswith('backups/') or '/certs/' in f'/{rel}':

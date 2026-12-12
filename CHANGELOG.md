@@ -1,6 +1,17 @@
 
 # Changelog
 
+## Unreleased — Phase 4 container hardening & repository cleanup
+### Added
+- Container hardening: every service image pinned by digest (postgres, nginx, Prometheus, Alertmanager, postgres-exporter, Grafana, and both Dockerfiles' base images; Dependabot `docker` ecosystems keep them current), `no-new-privileges` everywhere, `cap_drop: [ALL]` + read-only rootfs with tmpfs `/tmp` on the API, read-only rootfs with tmpfs cache/run dirs on web and proxy, and CPU/memory limits per service. `db` keeps default capabilities for its entrypoint.
+- Release archives additionally exclude stray `*.key`/`*.pem`/`*.dump` files.
+
+### Removed
+- Orphan insecure `deployment/server/docker-compose.yml` (hard-coded `change-me` secrets, published API port; unreferenced) and tracked debug scripts (`backend/_dbg.py`, `_smoke2.py`, `_test_gst.py`, `_verify_enrich.py`, `fix_demo_seed*.py`, `enrich_existing_demo.py`, Playwright `test-results`). `repository_check.py` now rejects tracked `_*.py` debug scripts and `.gitignore` covers test results and backup dumps. MANIFEST regenerated (266 entries).
+
+### Changed
+- No test-count change (242 passing). First CI e2e run against the hardened compose (read-only filesystems, limits) is the runtime proof; if nginx needs more writable paths, the e2e job will surface it.
+
 ## Unreleased — Phase 4 release evidence (CI gates & reproducibility)
 ### Added
 - **PostgreSQL migration job** in CI: fresh PG16 database → `alembic upgrade head` → `downgrade -1` → upgrade → `alembic check`, with `auto_create_schema=false` so the chain itself (not `create_all`) builds the schema. The backend test job stays on the fast SQLite path; `tests/conftest.py` now honours `PEAOPS_TEST_DATABASE_URL` so the full suite can run against PostgreSQL unchanged.
