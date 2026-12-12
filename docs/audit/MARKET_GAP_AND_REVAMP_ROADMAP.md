@@ -349,6 +349,13 @@ and CSAT remain open. Suite at 218 tests.
 FIFO layer consumption (`20261212_0029`), policy costing method
 (`fifo` vs `weighted_average`, serial always FIFO), cycle counts posting
 audited variance adjustments. Suite at 223 tests.
+
+**Done later 2026-12-12 (report scheduler):** dependency-free cron engine,
+opt-in in-process worker (`PEAOPS_REPORT_SCHEDULER_ENABLED`, on in prod
+compose), persisted run results (`20261212_0030`), schedule validation +
+`next_run_at`, failed runs recorded without retry storms. Email delivery
+of scheduled results and GST IRN/GSTR/e-way/TDS remain Phase 3 follow-ups.
+Suite at 229 tests.
 1. Sweep legacy `routes.py`: per-endpoint `require_permission` +
    `require_company_access`/`entity_for_company` on every route; validate
    every foreign ID against the company (BOM, maintenance, treasury,

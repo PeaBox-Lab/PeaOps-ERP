@@ -35,6 +35,10 @@ def startup_self_check():
         print("Startup self-check: database OK")
     except Exception as exc:
         raise RuntimeError(f"Startup self-check failed: {exc}")
+    if settings.report_scheduler_enabled:
+        from app.services.report_scheduler import start_report_scheduler
+        start_report_scheduler()
+        print("Report scheduler started")
 app.add_middleware(CORSMiddleware, allow_origins=[x.strip() for x in settings.allowed_origins.split(",") if x.strip()], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 app.middleware("http")(security_headers)
 app.middleware("http")(rate_limit)

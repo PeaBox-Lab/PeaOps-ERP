@@ -813,7 +813,7 @@ const M: ModuleCfg[] = [
       { key: 'parameters_json', label: 'Parameters (JSON)', type: 'textarea', def: '{}' },
       { key: 'owner', label: 'Owner', def: 'admin' },
       { key: 'shared', label: 'Share with everyone', type: 'checkbox', def: 'true' },
-    ], transform: payload => ({ parameters: (() => { try { return JSON.parse(String(payload.parameters_json || '{}')); } catch { return {}; } })() }) }, actions: [{ label: 'Schedule report (cron)', path: id => `/saved-reports/${id}/schedule`, body: '{}', query: true, spec: { title: 'Schedule report', query: true, fields: [
+    ], transform: payload => ({ parameters: (() => { try { return JSON.parse(String(payload.parameters_json || '{}')); } catch { return {}; } })() }) }, actions: [{ label: 'Schedule report (cron)', path: id => `/saved-reports/${id}/schedule`, body: '{}', query: true, permission: 'reports:manage', spec: { title: 'Schedule report', query: true, fields: [
       { key: 'schedule_cron', label: 'Cron expression', required: true, def: '0 9 1 * *', placeholder: '0 9 1 * * (9am on the 1st)' },
     ] } }] },
     { id: 'run-report', title: 'Run a report', post: { label: 'Run report', path: '/reports/run', body: '{}' }, spec: { title: 'Run a report', fields: [

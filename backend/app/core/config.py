@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     allowed_origins: str = "http://localhost:5173"
     trust_proxy_headers: bool = False
     peawork_allowed_hosts: str = ""
+    report_scheduler_enabled: bool = False
     auto_create_schema: bool = True
     smtp_host: str = ""
     smtp_port: int = 587

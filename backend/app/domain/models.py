@@ -791,6 +791,7 @@ class SavedReport(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     schedule_cron: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
 
 
 class ReportRun(Base):
@@ -803,6 +804,7 @@ class ReportRun(Base):
     status: Mapped[str] = mapped_column(String(20), default="completed")
     row_count: Mapped[int] = mapped_column(default=0)
     generated_by: Mapped[str] = mapped_column(String(120), default="system")
+    result_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     generated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 

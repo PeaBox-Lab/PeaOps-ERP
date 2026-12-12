@@ -36,6 +36,7 @@
 ./backend/alembic/versions/20261205_0027_work_order_wip.py
 ./backend/alembic/versions/20261212_0028_service_tickets.py
 ./backend/alembic/versions/20261212_0029_inventory_depth.py
+./backend/alembic/versions/20261212_0030_report_scheduler.py
 ./backend/app/__init__.py
 ./backend/app/api/__init__.py
 ./backend/app/api/finance_routes.py
@@ -53,6 +54,7 @@
 ./backend/app/core/runtime.py
 ./backend/app/core/timeutil.py
 ./backend/app/domain/__init__.py
+./backend/app/domain/cron_rules.py
 ./backend/app/domain/integration_rules.py
 ./backend/app/domain/inventory_rules.py
 ./backend/app/domain/models.py
@@ -76,6 +78,7 @@
 ./backend/app/services/email_sender.py
 ./backend/app/services/oidc.py
 ./backend/app/services/pdf_maker.py
+./backend/app/services/report_scheduler.py
 ./backend/app/services/search.py
 ./backend/Dockerfile
 ./backend/requirements-dev.txt
@@ -99,6 +102,7 @@
 ./backend/tests/test_peawork_integration.py
 ./backend/tests/test_period_guard.py
 ./backend/tests/test_procurement_rules.py
+./backend/tests/test_report_scheduler.py
 ./backend/tests/test_reporting_rules.py
 ./backend/tests/test_runtime_rules.py
 ./backend/tests/test_sales_rules.py

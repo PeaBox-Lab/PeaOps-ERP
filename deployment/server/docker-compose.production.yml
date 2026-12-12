@@ -26,6 +26,7 @@ services:
       PEAOPS_SECRET_KEY: ${PEAOPS_SECRET_KEY:?set PEAOPS_SECRET_KEY}
       PEAOPS_ALLOWED_ORIGINS: ${PEAOPS_ALLOWED_ORIGINS:?set PEAOPS_ALLOWED_ORIGINS}
       PEAOPS_AUTO_CREATE_SCHEMA: "false"
+      PEAOPS_REPORT_SCHEDULER_ENABLED: "true"
     depends_on:
       db:
         condition: service_healthy

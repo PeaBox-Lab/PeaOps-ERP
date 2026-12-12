@@ -1,6 +1,14 @@
 
 # Changelog
 
+## Unreleased — Phase 3 report scheduler worker
+### Added
+- Scheduled report execution (migration `20261212_0030`): `saved_reports.next_run_at` and persisted `report_runs.result_json`. A dependency-free 5-field cron engine (`app/domain/cron_rules.py`: `*`, steps, ranges, lists, dom/dow OR semantics) and an in-process worker (`app/services/report_scheduler.py`, daemon thread started at API startup only when `PEAOPS_REPORT_SCHEDULER_ENABLED=true`, enabled in the production compose) that executes due reports through the same engine as on-demand runs, records completed/failed runs, advances or parks (`next_run_at=NULL`) broken schedules, and audits each scheduled run as actor `scheduler`.
+- The schedule endpoint validates the cron expression (400 on invalid), computes `next_run_at`, requires `reports:manage` (aligned with saved-report creation), and returns the next run time. On-demand runs now also persist `result_json`.
+
+### Changed
+- Backend suite expanded from 223 to 229 passing tests. Email delivery of scheduled results remains a follow-up (runs are queryable via `/reports/saved` history); multi-replica deployments should enable the scheduler on one instance only.
+
 ## Unreleased — Phase 2C inventory depth (lots, expiry, FIFO, cycle counts)
 ### Added
 - Lot/serial register (`inventory_lots`, migration `20261212_0029`): tracked lots with remaining quantities, unit costs and expiry dates; FIFO issues consume oldest layers first (`consume_fifo`/`fifo_value` in `inventory_rules.py`) and maintain lot quantities plus balance average cost. Serial-tracked items always use FIFO layers.

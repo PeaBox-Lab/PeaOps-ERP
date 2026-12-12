@@ -1515,7 +1515,8 @@ def record_report_run(data:ReportRunCreate,db:Session=Depends(get_db),principal=
     require_company_access(principal, data.company_id)
     result, row_count = execute_report(db, data.company_id, data.report_type, data.parameters, principal)
     obj=ReportRun(company_id=data.company_id,report_type=data.report_type,parameters_json=json.dumps(data.parameters,sort_keys=True),
-                  generated_by=str(principal["sub"]),row_count=row_count)
+                  generated_by=str(principal["sub"]),row_count=row_count,
+                  result_json=json.dumps(result,default=str,sort_keys=True))
     db.add(obj);db.commit();db.refresh(obj)
     return {"id":obj.id,"report_type":obj.report_type,"status":obj.status,"generated_at":obj.generated_at,
             "row_count":obj.row_count,"generated_by":obj.generated_by,"data":result}
@@ -3176,12 +3177,19 @@ def create_landed_cost(data: LandedCostCreate, db: Session = Depends(get_db), pr
     return lc
 
 @router.post("/saved-reports/{report_id}/schedule")
-def schedule_saved_report(report_id: int, schedule_cron: str = Query(min_length=5, max_length=80), db: Session = Depends(get_db), principal=Depends(require_permission("data:write"))):
+def schedule_saved_report(report_id: int, schedule_cron: str = Query(min_length=5, max_length=80), db: Session = Depends(get_db), principal=Depends(require_permission("reports:manage"))):
+    from app.domain.cron_rules import next_cron_run
     r = db.get(SavedReport, report_id)
     if not r: raise HTTPException(404, "Report not found")
     require_company_access(principal, r.company_id)
-    r.schedule_cron = schedule_cron; db.commit(); db.refresh(r)
-    return {"id": r.id, "schedule_cron": r.schedule_cron}
+    try:
+        r.next_run_at = next_cron_run(schedule_cron, utcnow())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    r.schedule_cron = schedule_cron
+    audit(db, "schedule", "saved_report", r.id, schedule_cron, actor=str(principal["sub"]), company_id=r.company_id)
+    db.commit(); db.refresh(r)
+    return {"id": r.id, "schedule_cron": r.schedule_cron, "next_run_at": r.next_run_at}
 
 # --- Phase 5: tenant provisioning ---
 @router.post("/admin/tenants")
