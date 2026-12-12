@@ -846,6 +846,7 @@ const M: ModuleCfg[] = [
       { key: 'shared', label: 'Share with everyone', type: 'checkbox', def: 'true' },
     ], transform: payload => ({ parameters: (() => { try { return JSON.parse(String(payload.parameters_json || '{}')); } catch { return {}; } })() }) }, actions: [{ label: 'Schedule report (cron)', path: id => `/saved-reports/${id}/schedule`, body: '{}', query: true, permission: 'reports:manage', spec: { title: 'Schedule report', query: true, fields: [
       { key: 'schedule_cron', label: 'Cron expression', required: true, def: '0 9 1 * *', placeholder: '0 9 1 * * (9am on the 1st)' },
+      { key: 'delivery_email', label: 'Deliver result to email (optional)', def: '', placeholder: 'ops@example.com' },
     ] } }] },
     { id: 'run-report', title: 'Run a report', post: { label: 'Run report', path: '/reports/run', body: '{}' }, spec: { title: 'Run a report', fields: [
       { key: 'report_type', label: 'Report type', type: 'select', required: true, def: 'trial_balance', options: [['trial_balance', 'Trial balance'], ['income_statement', 'Income statement'], ['balance_sheet', 'Balance sheet'], ['ar_ageing', 'AR ageing'], ['ap_ageing', 'AP ageing'], ['sales_performance', 'Sales performance'], ['procurement_performance', 'Procurement performance'], ['inventory_summary', 'Inventory summary'], ['integration_health', 'Integration health']] },

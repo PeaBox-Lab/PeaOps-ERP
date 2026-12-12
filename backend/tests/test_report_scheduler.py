@@ -101,8 +101,10 @@ def test_run_due_reportsexecutes_and_advances():
 
     with SessionLocal() as db:
         created = run_due_reports(db, now)
-    assert len(created) == 1
-    run = created[0]
+    # Other tests' reports may also be due in the shared-DB sweep; scope to ours.
+    mine = [c for c in created if c.saved_report_id == report_id]
+    assert len(mine) == 1
+    run = mine[0]
     assert run.status == "completed"
     assert run.saved_report_id == report_id
     payload = json.loads(run.result_json)
@@ -117,9 +119,9 @@ def test_run_due_reportsexecutes_and_advances():
             entity_id=str(report_id)).one()
         assert event.actor == "scheduler"
 
-    # A second sweep at the same instant creates nothing (next run is in the future).
+    # A second sweep at the same instant creates nothing for this report.
     with SessionLocal() as db:
-        assert run_due_reports(db, now) == []
+        assert all(c.saved_report_id != report_id for c in run_due_reports(db, now))
 
 
 def test_run_due_reports_skips_not_due_and_inactive():
@@ -140,7 +142,9 @@ def test_run_due_reports_skips_not_due_and_inactive():
 
     with SessionLocal() as db:
         created = run_due_reports(db, now)
-    assert [c.saved_report_id for c in created] == [due_id]
+    created_ids = [c.saved_report_id for c in created]
+    assert due_id in created_ids
+    assert idle_id not in created_ids and off_id not in created_ids
 
 
 def test_run_due_reports_records_failure_and_advances():
@@ -184,3 +188,68 @@ def test_run_due_reports_parks_invalid_cron():
     assert len(created) == 1 and created[0].status == "completed"
     with SessionLocal() as db:
         assert db.get(SavedReport, report_id).next_run_at is None
+
+
+def _schedule_with_email(company_id, headers, name="Emailed report", email="ops@example.com"):
+    report_id = _saved_report(company_id, headers, name=name)
+    r = client.post(
+        f"/api/v1/saved-reports/{report_id}/schedule?schedule_cron=0+9+*+*+*&delivery_email={email}",
+        json={}, headers=headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["delivery_email"] == email
+    return report_id
+
+
+def test_scheduled_run_delivers_by_email(monkeypatch):
+    import app.services.report_scheduler as scheduler
+
+    sent = {}
+
+    def fake_send(db, to_email, subject, body_text, attachment_bytes=None, filename=""):
+        sent.update({"to": to_email, "subject": subject, "filename": filename,
+                     "attachment": attachment_bytes})
+        return {"sent": True, "to": to_email, "subject": subject}
+
+    monkeypatch.setattr(scheduler, "send_text_email", fake_send)
+    company_id, _ = _seed("SCHEDMAIL")
+    headers = _auth(company_id)
+    report_id = _schedule_with_email(company_id, headers)
+    now = datetime.now()
+    with SessionLocal() as db:
+        db.get(SavedReport, report_id).next_run_at = now - timedelta(hours=1)
+        db.commit()
+
+    with SessionLocal() as db:
+        created = run_due_reports(db, now)
+    assert len(created) == 1
+    run = created[0]
+    assert run.status == "completed"
+    assert run.delivery_status == "sent"
+    assert run.delivered_at is not None
+    assert sent["to"] == "ops@example.com"
+    assert "Daily TB" in sent["subject"] or "trial_balance" in sent["subject"]
+    assert sent["attachment"] is not None
+
+
+def test_scheduled_run_email_skipped_when_smtp_unconfigured(monkeypatch):
+    import app.services.email_sender as email_sender
+
+    # Shared DB may hold SMTP settings from other tests; force unconfigured.
+    from app.core.config import settings as app_settings
+    monkeypatch.setattr(email_sender, "resolve_smtp", lambda db: (None,))
+    monkeypatch.setattr(app_settings, "smtp_host", "")
+    company_id, _ = _seed("SCHEDMAIL2")
+    headers = _auth(company_id)
+    report_id = _schedule_with_email(company_id, headers, name="Skipped mail report")
+    now = datetime.now()
+    with SessionLocal() as db:
+        db.get(SavedReport, report_id).next_run_at = now - timedelta(hours=1)
+        db.commit()
+
+    with SessionLocal() as db:
+        created = run_due_reports(db, now)
+    assert len(created) == 1
+    # No SMTP configured anywhere: run still completes, delivery is skipped.
+    assert created[0].status == "completed"
+    assert created[0].delivery_status == "skipped"
+    assert created[0].delivered_at is None

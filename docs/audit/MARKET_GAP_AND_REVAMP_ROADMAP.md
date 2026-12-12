@@ -370,6 +370,11 @@ fail-closed when unconfigured); company-configurable TDS/TCS rate table,
 threshold-aware withholding computed atomically at payment creation and
 split in the GL via a profile tax-withheld account, challan references,
 and a 26AS-style summary (`20261212_0032`). Suite at 238 tests.
+
+**Done later 2026-12-12 (report email + statutory exports):** scheduled
+runs email persisted results (`delivery_status` sent/skipped/failed,
+`20261212_0033`); payroll statutory summary + per-employee register
+(PF/ESI/PT/TDS, UAN/PAN) for challan preparation. Suite at 242 tests.
 1. Sweep legacy `routes.py`: per-endpoint `require_permission` +
    `require_company_access`/`entity_for_company` on every route; validate
    every foreign ID against the company (BOM, maintenance, treasury,

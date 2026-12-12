@@ -1505,7 +1505,7 @@ def list_saved_reports(company_id:int,owner:str|None=None,db:Session=Depends(get
     require_company_access(principal, company_id)
     q=select(SavedReport).where(SavedReport.company_id==company_id,SavedReport.active==True)
     if owner:q=q.where((SavedReport.owner==owner)|(SavedReport.shared==True))
-    return [{"id":x.id,"name":x.name,"report_type":x.report_type,"parameters":json.loads(x.parameters_json),"owner":x.owner,"shared":x.shared} for x in db.scalars(q.order_by(SavedReport.name)).all()]
+    return [{"id":x.id,"name":x.name,"report_type":x.report_type,"parameters":json.loads(x.parameters_json),"owner":x.owner,"shared":x.shared,"schedule_cron":x.schedule_cron,"next_run_at":x.next_run_at,"delivery_email":x.delivery_email} for x in db.scalars(q.order_by(SavedReport.name)).all()]
 
 
 def execute_report(db: Session, company_id: int, report_type: str, parameters: dict, principal: dict):
@@ -3215,19 +3215,24 @@ def create_landed_cost(data: LandedCostCreate, db: Session = Depends(get_db), pr
     return lc
 
 @router.post("/saved-reports/{report_id}/schedule")
-def schedule_saved_report(report_id: int, schedule_cron: str = Query(min_length=5, max_length=80), db: Session = Depends(get_db), principal=Depends(require_permission("reports:manage"))):
+def schedule_saved_report(report_id: int, schedule_cron: str = Query(min_length=5, max_length=80), delivery_email: str | None = Query(default=None, max_length=200), db: Session = Depends(get_db), principal=Depends(require_permission("reports:manage"))):
     from app.domain.cron_rules import next_cron_run
     r = db.get(SavedReport, report_id)
     if not r: raise HTTPException(404, "Report not found")
     require_company_access(principal, r.company_id)
+    if delivery_email is not None and "@" not in delivery_email:
+        raise HTTPException(400, "delivery_email must be a valid email address")
     try:
         r.next_run_at = next_cron_run(schedule_cron, utcnow())
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     r.schedule_cron = schedule_cron
+    if delivery_email is not None:
+        r.delivery_email = delivery_email.strip() or None
     audit(db, "schedule", "saved_report", r.id, schedule_cron, actor=str(principal["sub"]), company_id=r.company_id)
     db.commit(); db.refresh(r)
-    return {"id": r.id, "schedule_cron": r.schedule_cron, "next_run_at": r.next_run_at}
+    return {"id": r.id, "schedule_cron": r.schedule_cron, "next_run_at": r.next_run_at,
+            "delivery_email": r.delivery_email}
 
 # --- Phase 5: tenant provisioning ---
 @router.post("/admin/tenants")

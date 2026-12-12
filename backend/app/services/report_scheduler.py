@@ -20,7 +20,8 @@ from sqlalchemy.orm import Session
 from app.api.finance_routes import _audit
 from app.core.timeutil import utcnow
 from app.domain.cron_rules import next_cron_run
-from app.domain.models import ReportRun, SavedReport
+from app.domain.models import Company, ReportRun, SavedReport
+from app.services.email_sender import send_text_email
 
 ACTOR = "scheduler"
 
@@ -55,6 +56,22 @@ def run_due_reports(db: Session, now: datetime) -> list[ReportRun]:
                             status="failed", row_count=0, generated_by=ACTOR,
                             result_json=json.dumps({"error": str(exc)}, sort_keys=True))
         db.add(run)
+        if run.status == "completed" and saved.delivery_email:
+            company = db.get(Company, saved.company_id)
+            subject = f"[{saved.name}] {saved.report_type} report"
+            body = (f"Scheduled report '{saved.name}' ({saved.report_type}) for "
+                    f"{company.name if company else 'your company'} was generated at {now.isoformat()}. "
+                    f"Rows: {run.row_count}. The full result is attached as JSON.")
+            try:
+                outcome = send_text_email(
+                    db, saved.delivery_email, subject, body,
+                    attachment_bytes=(run.result_json or "").encode(),
+                    filename=f"report-{saved.id}.json")
+                run.delivery_status = "sent" if outcome.get("sent") else "skipped"
+                if outcome.get("sent"):
+                    run.delivered_at = utcnow()
+            except RuntimeError:
+                run.delivery_status = "failed"
         try:
             saved.next_run_at = next_cron_run(saved.schedule_cron or "", now)
         except ValueError:
@@ -63,6 +80,7 @@ def run_due_reports(db: Session, now: datetime) -> list[ReportRun]:
                actor=ACTOR, company_id=saved.company_id)
         db.commit()
         db.refresh(run)
+        db.expunge(run)  # later commits in this sweep must not expire returned runs
         created.append(run)
     return created
 

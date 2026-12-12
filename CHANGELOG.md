@@ -1,6 +1,17 @@
 
 # Changelog
 
+## Unreleased — Phase 3 scheduled-report email delivery & payroll statutory exports
+### Added
+- Scheduled-report email delivery (migration `20261212_0033`): saved reports can carry a `delivery_email`; completed scheduled runs email the persisted result JSON as an attachment via a new `send_text_email` helper (env or DB SMTP, secrets decrypted). Delivery outcome is recorded on the run (`delivery_status`: `sent`/`skipped`/`failed`, `delivered_at`); unconfigured SMTP skips gracefully and transport failures mark the delivery failed without failing the run. The schedule endpoint accepts/validates `delivery_email`, and saved-report listings expose schedule + delivery fields.
+- Payroll statutory exports for the local HR engine: `GET /payroll/runs/{id}/statutory-summary` (PF/ESI/PT/TDS/net totals) and `GET /payroll/runs/{id}/statutory-register` (per-employee UAN/PAN and component amounts for challan preparation), both `payroll:view`-gated and tenant-scoped. (Integrated deployments keep PeaWork as payroll system of record.)
+
+### Fixed
+- `run_due_reports` now expunges each run after refresh so later commits in the same sweep cannot expire/detach earlier returned runs; `send_text_email` handles the unconfigured `(None,)` SMTP tuple.
+
+### Changed
+- Backend suite expanded from 238 to 242 passing tests.
+
 ## Unreleased — Phase 3 e-way bills & TDS/TCS withholding
 ### Added
 - E-way bills (`eway_bill_records`, migration `20261212_0032`): generate/cancel per posted sales delivery through the same NIC gateway seam as IRN (fail-closed when unconfigured, failures persisted, generation idempotent), with transporter/vehicle/distance/PIN inputs and GSTINs from the seller/buyer records.

@@ -514,6 +514,52 @@ def get_payslip(payslip_id: int, db: Session = Depends(get_db), principal=Depend
     return result
 
 
+@router.get("/payroll/runs/{run_id}/statutory-summary")
+def statutory_summary(run_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("payroll:view"))):
+    run = entity_for_company(db, PayrollRun, run_id, principal, "Payroll run")
+    slips = db.scalars(select(Payslip).where(Payslip.payroll_run_id == run.id)).all()
+
+    def total(field):
+        return sum((Decimal(getattr(s, field) or 0) for s in slips), Decimal("0")).quantize(Decimal("0.01"))
+
+    return {
+        "run_id": run.id, "company_id": run.company_id, "period_label": run.period_label,
+        "period_start": run.period_start, "period_end": run.period_end, "status": run.status,
+        "employee_count": len(slips),
+        "totals": {
+            "gross": str(total("gross")), "pf_employee": str(total("pf_employee")),
+            "pf_employer": str(total("pf_employer")), "esi_employee": str(total("esi_employee")),
+            "esi_employer": str(total("esi_employer")), "professional_tax": str(total("professional_tax")),
+            "income_tax": str(total("income_tax")), "total_deductions": str(total("total_deductions")),
+            "net_pay": str(total("net_pay")),
+        },
+    }
+
+
+@router.get("/payroll/runs/{run_id}/statutory-register")
+def statutory_register(run_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("payroll:view"))):
+    """Per-employee statutory register (PF/ESI/PT/TDS) for challan preparation."""
+    run = entity_for_company(db, PayrollRun, run_id, principal, "Payroll run")
+    slips = db.scalars(select(Payslip).where(Payslip.payroll_run_id == run.id)).all()
+    rows = []
+    for slip in slips:
+        employee = db.get(Employee, slip.employee_id)
+        rows.append({
+            "employee_id": slip.employee_id,
+            "employee_code": employee.employee_code if employee else None,
+            "name": " ".join(x for x in [employee.first_name if employee else "", employee.last_name if employee else ""] if x),
+            "uan": employee.uan if employee else None,
+            "pan": employee.pan if employee else None,
+            "gross": str(slip.gross), "pf_employee": str(slip.pf_employee),
+            "pf_employer": str(slip.pf_employer), "esi_employee": str(slip.esi_employee),
+            "esi_employer": str(slip.esi_employer), "professional_tax": str(slip.professional_tax),
+            "income_tax": str(slip.income_tax), "total_deductions": str(slip.total_deductions),
+            "net_pay": str(slip.net_pay),
+        })
+    rows.sort(key=lambda r: (r["employee_code"] or "", r["employee_id"]))
+    return rows
+
+
 @router.delete("/payroll/payslips/{payslip_id}")
 def delete_payslip(payslip_id: int, db: Session = Depends(get_db),
                    principal=Depends(require_permission("payroll:run"))):
