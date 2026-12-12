@@ -175,7 +175,9 @@ const M: ModuleCfg[] = [
     { id: 'payments', title: 'Payments & allocations', getPath: '/payments', form: 'payment', post: { label: 'Record receipt / payment', path: '/payments', body: '{}' }, actions: [{ label: 'Allocate payment to invoice', path: id => `/payments/${id}/allocate`, body: '{}', spec: { title: 'Allocate payment', fields: [
       { key: 'invoice_id', label: 'Invoice ID', type: 'number', required: true, def: '1', min: 1 },
       { key: 'amount', label: 'Amount', type: 'number', required: true, def: '295000', min: 0, step: 'any' },
-    ] } }], note: 'Allocation links an open payment to an open invoice.' },
+    ] } }, { label: 'Mark TDS challan', method: 'PATCH', path: id => `/payments/${id}/tds-challan`, permission: 'finance:payment', spec: { title: 'Record TDS challan', method: 'PATCH', fields: [
+      { key: 'challan_ref', label: 'Challan reference (BSR + challan no.)', required: true, def: '' },
+    ] } }], note: 'Allocation links an open payment to an open invoice. Withholding (TDS/TCS) is set via the payment form section field.' },
     { id: 'journal', title: 'Journal entries', getPath: '/journal-entries', form: 'journal', post: { label: 'Create journal', path: '/journal-entries', body: '{}' }, actions: [{ label: 'Post journal (requires approved action)', path: id => `/journal-entries/${id}/post`, body: '{}', query: true, spec: { title: 'Post journal', query: true, fields: [
       { key: 'approval_id', label: 'Approval ID', type: 'number', required: true, min: 1, placeholder: 'Create and approve a journal_entry action first' },
     ] } }], note: 'Journals must be balanced and approved before posting.' },
@@ -321,6 +323,14 @@ const M: ModuleCfg[] = [
     { id: 'fc-cash-flow', title: 'Cash flow', getPath: '/finance/cash-flow', empty: 'No posted cash movements yet.', note: 'Direct cash movement plus an indirect operating-profit and working-capital view.' },
     { id: 'gstr1', title: 'GSTR-1 outward supplies', getPath: `/gst/gstr1?from_date=${today()}&to_date=${today()}`, note: 'Filing-shape JSON (B2B/B2CL/HSN sections + totals) for posted AR invoices in range; adjust dates via the API.' },
     { id: 'gstr3b', title: 'GSTR-3B summary', getPath: `/gst/gstr3b?from_date=${today()}&to_date=${today()}`, note: 'Outward taxable value and CGST/SGST/IGST totals for posted AR invoices in range.' },
+    { id: 'tds-rates', title: 'TDS/TCS rates', getPath: '/gst/tds-rates', post: { label: 'Add rate', path: '/gst/tds-rates', body: '{}' }, spec: { title: 'New TDS/TCS rate', fields: [
+      { key: 'section', label: 'Section (e.g. 194C, 206C)', required: true, def: '194C' },
+      { key: 'rate_pct', label: 'Rate (%)', type: 'number', required: true, def: '2', min: 0, max: 100, step: 'any' },
+      { key: 'threshold_amount', label: 'Threshold (₹)', type: 'number', def: '30000', min: 0, step: 'any' },
+      { key: 'nature_of_payment', label: 'Nature of payment', def: '' },
+      { key: 'active', label: 'Active', type: 'checkbox', def: 'true' },
+    ] }, writePermission: 'finance:configure', note: 'Withholding applies on payments (TDS) and receipts (TCS) naming the section; configure the tax-withheld account on the procurement posting profile.', empty: 'No withholding rates configured.' },
+    { id: 'tds-summary', title: 'TDS/TCS summary', getPath: `/gst/tds-summary?from_date=${today()}&to_date=${today()}`, note: '26AS-style rollup by section: gross amounts, tax withheld and challan coverage for the selected range.' },
   ]},
   { id: 'sales', label: 'Sales', icon: '◍', pages: [
     { id: 'parties', title: 'Customers & vendors', getPath: '/parties', form: 'party', post: { label: 'Create party', path: '/parties', body: '{}' }, empty: 'No parties yet.' },
@@ -347,6 +357,20 @@ const M: ModuleCfg[] = [
     ], lines: SALES_LINES('Order items') }, actions: [
       { label: 'Confirm order', path: id => `/sales-orders/${id}/confirm`, body: '{}' },
       { label: 'Cancel order', path: id => `/sales-orders/${id}/cancel`, body: '{}', permission: 'sales:write' },
+      { label: 'Generate e-way bill', path: (id, values) => `/gst/sales-deliveries/${values?.delivery_id || id}/ewaybill`, body: '{}', permission: 'finance:invoice', spec: { title: 'Generate e-way bill', fields: [
+        { key: 'delivery_id', label: 'Sales delivery ID', type: 'number', required: true, min: 1 },
+        { key: 'distance_km', label: 'Distance (km)', type: 'number', required: true, def: '100', min: 1 },
+        { key: 'vehicle_no', label: 'Vehicle no.', required: true, def: 'KA01AB1234' },
+        { key: 'transporter_id', label: 'Transporter ID (GSTIN)', def: '' },
+        { key: 'transporter_name', label: 'Transporter name', def: '' },
+        { key: 'from_pin', label: 'From PIN', def: '' },
+        { key: 'to_pin', label: 'To PIN', def: '' },
+      ] } },
+      { label: 'Cancel e-way bill', path: (id, values) => `/gst/sales-deliveries/${values?.delivery_id || id}/ewaybill/cancel`, body: '{}', permission: 'finance:invoice', spec: { title: 'Cancel e-way bill', fields: [
+        { key: 'delivery_id', label: 'Sales delivery ID', type: 'number', required: true, min: 1 },
+        { key: 'reason_code', label: 'Cancel reason', type: 'select', required: true, def: '2', options: [['1', 'Expired'], ['2', 'Data entry mistake'], ['3', 'Rejected by transporter'], ['4', 'Other']] },
+        { key: 'remark', label: 'Remark', def: '' },
+      ] } },
       { label: 'Void delivery', path: (id, values) => `/sales-deliveries/${values?.delivery_id || id}/void`, body: '{}', permission: 'sales:write', spec: { title: 'Void sales delivery', fields: [
         { key: 'delivery_id', label: 'Sales delivery ID', type: 'number', required: true, min: 1 },
       ] } },

@@ -95,12 +95,13 @@ function PaymentForm({ onDone }: { onDone: (m: string) => void }) {
   const parties = useResource<Row>('/parties');
   const [paymentType, setPaymentType] = useState<'receipt' | 'payment'>('receipt');
   const [partyId, setPartyId] = useState(''); const [reference, setReference] = useState('RCT-0002'); const [amount, setAmount] = useState('');
+  const [tdsSection, setTdsSection] = useState('');
   const [error, setError] = useState(''); const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
   const filtered = parties.filter(p => (paymentType === 'receipt' ? p.party_type === 'customer' : p.party_type === 'supplier'));
   useEffect(() => { if (!partyId && filtered.length) setPartyId(String(filtered[0].id)); }, [filtered.length]); // eslint-disable-line
   const submit = async () => {
     setBusy(true); setError(''); setMsg('');
-    try { const r = await api<Row>('/payments', { method: 'POST', body: JSON.stringify({ company_id: CID(), party_id: Number(partyId), payment_type: paymentType, reference, payment_date: new Date().toISOString().slice(0, 10), amount: num(amount) }) }); const m = `Payment ${String(r.reference)} recorded — allocate it next`; setMsg(m); onDone(m); setAmount(''); } catch (e) { setError(e instanceof Error ? e.message : 'Failed'); } finally { setBusy(false); }
+    try { const r = await api<Row>('/payments', { method: 'POST', body: JSON.stringify({ company_id: CID(), party_id: Number(partyId), payment_type: paymentType, reference, payment_date: new Date().toISOString().slice(0, 10), amount: num(amount), tds_section: tdsSection.trim() }) }); const m = `Payment ${String(r.reference)} recorded — allocate it next`; setMsg(m); onDone(m); setAmount(''); } catch (e) { setError(e instanceof Error ? e.message : 'Failed'); } finally { setBusy(false); }
   };
   return (
     <Shell title={paymentType === 'receipt' ? 'Record customer receipt' : 'Record vendor payment'} error={error} msg={msg} onSubmit={submit} busy={busy}>
@@ -109,6 +110,7 @@ function PaymentForm({ onDone }: { onDone: (m: string) => void }) {
         <Select label={paymentType === 'receipt' ? 'Customer' : 'Supplier'} value={partyId} onChange={setPartyId} options={filtered.map(p => [String(p.id), String(p.name)])} />
         <Field label="Reference" value={reference} onChange={setReference} required />
         <Field label="Amount (₹)" type="number" value={amount} onChange={setAmount} required placeholder="295000" />
+        <Field label={paymentType === 'receipt' ? 'TCS section (optional)' : 'TDS section (optional)'} value={tdsSection} onChange={setTdsSection} placeholder="e.g. 194C / 206C" />
       </div>
     </Shell>
   );

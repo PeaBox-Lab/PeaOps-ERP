@@ -74,3 +74,20 @@ def register_irn(payload: dict) -> dict:
 def cancel_irn(irn: str, reason_code: int, remark: str = "") -> dict:
     data = _post("/einvoice/irn/cancel", {"irn": irn, "reasonCode": int(reason_code), "remark": remark})
     return {"irn": str(data.get("irn") or data.get("IRN") or irn), "cancelled": True}
+
+
+def generate_eway(payload: dict) -> dict:
+    """Generate an e-way bill; returns normalised EWB number and validity."""
+    data = _post("/einvoice/eway", payload)
+    ewb_no = data.get("ewbNo") or data.get("ewb_no") or ""
+    if not ewb_no:
+        raise GstApiError("GST gateway response did not include an e-way bill number")
+    return {
+        "ewb_no": str(ewb_no),
+        "valid_up_to": str(data.get("validUpto") or data.get("valid_up_to") or ""),
+    }
+
+
+def cancel_eway(ewb_no: str, reason_code: int, remark: str = "") -> dict:
+    data = _post("/einvoice/eway/cancel", {"ewbNo": ewb_no, "reasonCode": int(reason_code), "remark": remark})
+    return {"ewb_no": str(data.get("ewbNo") or data.get("ewb_no") or ewb_no), "cancelled": True}

@@ -793,12 +793,33 @@ def post_payment_gl(db: Session, payment: Payment, actor: str = "system") -> Jou
         ar_id = sales_profile.receivable_account_id
         if not ar_id:
             raise HTTPException(409, "Receivable account not configured")
-        debits, credits = [(bank_gl, amount, payment.reference)], [(ar_id, amount, payment.reference)]
+        # TCS: collect on receipts the same way TDS is withheld on payments.
+        debits = [(bank_gl, amount, payment.reference)]
+        credits = [(ar_id, amount, payment.reference)]
+        withheld = Decimal(getattr(payment, "tds_amount", 0) or 0)
+        if withheld > 0:
+            withheld_id = procurement_profile.tax_withheld_account_id
+            if not withheld_id:
+                raise HTTPException(409, "Tax withheld account is not configured on the procurement posting profile")
+            if withheld >= amount:
+                raise HTTPException(409, "Tax withheld amount must be less than the receipt amount")
+            debits = [(bank_gl, amount - withheld, payment.reference),
+                      (withheld_id, withheld, payment.reference)]
     else:
         ap_id = procurement_profile.payable_account_id
         if not ap_id:
             raise HTTPException(409, "Payable account not configured")
-        debits, credits = [(ap_id, amount, payment.reference)], [(bank_gl, amount, payment.reference)]
+        debits = [(ap_id, amount, payment.reference)]
+        credits = [(bank_gl, amount, payment.reference)]
+        withheld = Decimal(getattr(payment, "tds_amount", 0) or 0)
+        if withheld > 0:
+            withheld_id = procurement_profile.tax_withheld_account_id
+            if not withheld_id:
+                raise HTTPException(409, "Tax withheld account is not configured on the procurement posting profile")
+            if withheld >= amount:
+                raise HTTPException(409, "Tax withheld amount must be less than the payment amount")
+            credits = [(bank_gl, amount - withheld, payment.reference),
+                       (withheld_id, withheld, payment.reference)]
     return _post_source_journal(db, payment.company_id, payment.payment_date,
                                 f"PAY-{payment.reference[:48]}",
                                 f"Bank movement: {payment.reference}", debits, credits,

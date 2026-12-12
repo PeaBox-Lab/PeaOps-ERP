@@ -363,6 +363,13 @@ Suite at 229 tests.
 persisted), idempotent registration, IRN cancellation, and GSTR-1
 (B2B/B2CL/HSN) + GSTR-3B outward exports. Live NIC verification still
 needs sandbox credentials. Suite at 233 tests.
+
+**Done later 2026-12-12 (e-way + TDS/TCS):** e-way bill records behind the
+same NIC seam (idempotent generation, cancel with reason codes,
+fail-closed when unconfigured); company-configurable TDS/TCS rate table,
+threshold-aware withholding computed atomically at payment creation and
+split in the GL via a profile tax-withheld account, challan references,
+and a 26AS-style summary (`20261212_0032`). Suite at 238 tests.
 1. Sweep legacy `routes.py`: per-endpoint `require_permission` +
    `require_company_access`/`entity_for_company` on every route; validate
    every foreign ID against the company (BOM, maintenance, treasury,

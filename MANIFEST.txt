@@ -38,6 +38,7 @@
 ./backend/alembic/versions/20261212_0029_inventory_depth.py
 ./backend/alembic/versions/20261212_0030_report_scheduler.py
 ./backend/alembic/versions/20261212_0031_einvoice_records.py
+./backend/alembic/versions/20261212_0032_eway_tds.py
 ./backend/app/__init__.py
 ./backend/app/api/__init__.py
 ./backend/app/api/finance_routes.py
@@ -96,6 +97,7 @@
 ./backend/tests/test_finance_core.py
 ./backend/tests/test_finance_rules.py
 ./backend/tests/test_gst_compliance.py
+./backend/tests/test_gst_tds_eway.py
 ./backend/tests/test_hardening_flows.py
 ./backend/tests/test_hardening_rules.py
 ./backend/tests/test_hr_payroll.py

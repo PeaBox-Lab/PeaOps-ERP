@@ -19,7 +19,7 @@ from app.api.routes import _build_einvoice_payload, _hsn_for_line, _state_code
 from app.api.tenant import entity_for_company, require_company_access
 from app.core.db import get_db
 from app.core.timeutil import utcnow
-from app.domain.models import Company, EInvoiceRecord, Invoice, Party
+from app.domain.models import Company, EInvoiceRecord, EWayBillRecord, Invoice, Item, Party, Payment, SalesDelivery, SalesOrder, TdsRate
 from app.services import gst_client
 from app.security.service import require_permission
 
@@ -31,6 +31,29 @@ ZERO = Decimal("0.00")
 class CancelIrnIn(BaseModel):
     reason_code: int = Field(ge=1, le=3)
     remark: str = Field(default="", max_length=500)
+
+
+class EwayGenerateIn(BaseModel):
+    distance_km: int = Field(gt=0)
+    vehicle_no: str = Field(min_length=1, max_length=20)
+    transporter_id: str = Field(default="", max_length=15)
+    transporter_name: str = Field(default="", max_length=100)
+    from_pin: str = Field(default="", max_length=6)
+    to_pin: str = Field(default="", max_length=6)
+
+
+class EwayCancelIn(BaseModel):
+    reason_code: int = Field(ge=1, le=4)
+    remark: str = Field(default="", max_length=500)
+
+
+class TdsRateCreate(BaseModel):
+    company_id: int
+    section: str = Field(min_length=1, max_length=20)
+    rate_pct: Decimal = Field(ge=0, le=100)
+    threshold_amount: Decimal = Field(default=Decimal("0"), ge=0)
+    nature_of_payment: str = Field(default="", max_length=500)
+    active: bool = True
 
 
 def _record_view(db: Session, record: EInvoiceRecord, invoice_number: str = "", replayed: bool = False) -> dict:
@@ -212,3 +235,165 @@ def gstr3b_export(company_id: int = Query(...), from_date: date = Query(...), to
         "total_tax": _money(cgst_total + sgst_total + igst_total),
         "invoice_count": len(invoices),
     }
+
+
+# ---------------------------------------------------------------------------
+# E-way bills
+# ---------------------------------------------------------------------------
+def _eway_view(record: EWayBillRecord, delivery_number: str = "", replayed: bool = False) -> dict:
+    return {
+        "id": record.id, "company_id": record.company_id, "delivery_id": record.delivery_id,
+        "delivery_number": delivery_number, "status": record.status, "ewb_no": record.ewb_no,
+        "valid_up_to": record.valid_up_to, "error_message": record.error_message,
+        "generated_at": record.generated_at, "cancelled_at": record.cancelled_at,
+        "replayed": replayed,
+    }
+
+
+@router.post("/sales-deliveries/{delivery_id}/ewaybill")
+def generate_ewaybill(delivery_id: int, data: EwayGenerateIn, db: Session = Depends(get_db),
+                      principal=Depends(require_permission("finance:invoice"))):
+    delivery = entity_for_company(db, SalesDelivery, delivery_id, principal, "Sales delivery")
+    if delivery.status != "posted":
+        raise HTTPException(409, "Only posted sales deliveries can generate an e-way bill")
+    record = db.scalar(select(EWayBillRecord).where(
+        EWayBillRecord.company_id == delivery.company_id, EWayBillRecord.delivery_id == delivery.id))
+    if record and record.status == "generated":
+        return _eway_view(record, delivery.number, replayed=True)
+    if not record:
+        record = EWayBillRecord(company_id=delivery.company_id, delivery_id=delivery.id, status="draft")
+        db.add(record); db.flush()
+
+    company = db.get(Company, delivery.company_id)
+    order = db.get(SalesOrder, delivery.sales_order_id) if delivery.sales_order_id else None
+    buyer = db.get(Party, order.customer_id) if order else None
+    items = []
+    total_value = ZERO
+    for idx, line in enumerate(delivery.lines):
+        item = db.get(Item, line.item_id)
+        value = Decimal(line.quantity) * Decimal(line.unit_cost)
+        total_value += value
+        items.append({"SlNo": idx + 1, "HsnCd": (item.hsn_code if item and item.hsn_code else "00000000"),
+                      "ItemNm": item.name if item else f"Item {line.item_id}",
+                      "Qty": float(line.quantity), "TaxableAmt": float(value)})
+    payload = {
+        "supplyType": "O", "subSupplyType": "1", "docType": "DLV", "docNo": delivery.number,
+        "docDate": delivery.delivery_date.strftime("%d/%m/%Y"),
+        "fromGstin": (company.gstin if company else "") or "",
+        "toGstin": (buyer.gstin if buyer else "") or "",
+        "fromPinCode": data.from_pin, "toPinCode": data.to_pin,
+        "distanceKm": data.distance_km, "vehicleNo": data.vehicle_no,
+        "transporterId": data.transporter_id, "transporterName": data.transporter_name,
+        "totalValue": float(total_value), "itemList": items,
+    }
+    record.payload_json = json.dumps(payload, sort_keys=True, default=str)
+    try:
+        result = gst_client.generate_eway(payload)
+    except gst_client.GstNotConfiguredError as exc:
+        record.status = "failed"; record.error_message = str(exc)
+        db.commit()
+        raise HTTPException(409, str(exc)) from exc
+    except gst_client.GstApiError as exc:
+        record.status = "failed"; record.error_message = str(exc)
+        db.commit()
+        raise HTTPException(502, str(exc)) from exc
+    record.status = "generated"; record.ewb_no = result["ewb_no"]
+    record.valid_up_to = result["valid_up_to"]; record.error_message = ""
+    record.generated_at = utcnow(); record.cancelled_at = None
+    _audit(db, "generate_eway", "eway_bill_record", record.id, record.ewb_no or "",
+           actor=str(principal["sub"]), company_id=delivery.company_id)
+    db.commit(); db.refresh(record)
+    return _eway_view(record, delivery.number)
+
+
+@router.get("/sales-deliveries/{delivery_id}/ewaybill")
+def get_ewaybill(delivery_id: int, db: Session = Depends(get_db),
+                 principal=Depends(require_permission("data:view"))):
+    delivery = entity_for_company(db, SalesDelivery, delivery_id, principal, "Sales delivery")
+    record = db.scalar(select(EWayBillRecord).where(
+        EWayBillRecord.company_id == delivery.company_id, EWayBillRecord.delivery_id == delivery.id))
+    if not record:
+        raise HTTPException(404, "No e-way bill record for this delivery")
+    return _eway_view(record, delivery.number)
+
+
+@router.post("/sales-deliveries/{delivery_id}/ewaybill/cancel")
+def cancel_ewaybill(delivery_id: int, data: EwayCancelIn, db: Session = Depends(get_db),
+                    principal=Depends(require_permission("finance:invoice"))):
+    delivery = entity_for_company(db, SalesDelivery, delivery_id, principal, "Sales delivery")
+    record = db.scalar(select(EWayBillRecord).where(
+        EWayBillRecord.company_id == delivery.company_id, EWayBillRecord.delivery_id == delivery.id))
+    if not record or record.status != "generated":
+        raise HTTPException(409, "Only a generated e-way bill can be cancelled")
+    try:
+        gst_client.cancel_eway(record.ewb_no or "", data.reason_code, data.remark)
+    except gst_client.GstNotConfiguredError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except gst_client.GstApiError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    record.status = "cancelled"; record.cancelled_at = utcnow()
+    _audit(db, "cancel_eway", "eway_bill_record", record.id, record.ewb_no or "",
+           actor=str(principal["sub"]), company_id=delivery.company_id)
+    db.commit(); db.refresh(record)
+    return _eway_view(record, delivery.number)
+
+
+# ---------------------------------------------------------------------------
+# TDS/TCS configuration and summary
+# ---------------------------------------------------------------------------
+@router.get("/tds-rates")
+def list_tds_rates(company_id: int = Query(...), db: Session = Depends(get_db),
+                   principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
+    rows = db.scalars(select(TdsRate).where(TdsRate.company_id == company_id).order_by(TdsRate.section)).all()
+    return [{"id": r.id, "section": r.section, "rate_pct": str(r.rate_pct),
+             "threshold_amount": str(r.threshold_amount), "nature_of_payment": r.nature_of_payment,
+             "active": r.active} for r in rows]
+
+
+@router.post("/tds-rates")
+def create_tds_rate(data: TdsRateCreate, db: Session = Depends(get_db),
+                    principal=Depends(require_permission("finance:configure"))):
+    require_company_access(principal, data.company_id)
+    section = data.section.strip().upper()
+    existing = db.scalar(select(TdsRate).where(
+        TdsRate.company_id == data.company_id, TdsRate.section == section))
+    if existing:
+        raise HTTPException(409, f"TDS/TCS section {section} is already configured")
+    rate = TdsRate(company_id=data.company_id, section=section, rate_pct=data.rate_pct,
+                   threshold_amount=data.threshold_amount, nature_of_payment=data.nature_of_payment,
+                   active=data.active)
+    db.add(rate); db.flush()
+    _audit(db, "create", "tds_rate", rate.id, section, actor=str(principal["sub"]), company_id=data.company_id)
+    db.commit(); db.refresh(rate)
+    return {"id": rate.id, "section": rate.section, "rate_pct": str(rate.rate_pct),
+            "threshold_amount": str(rate.threshold_amount),
+            "nature_of_payment": rate.nature_of_payment, "active": rate.active}
+
+
+@router.get("/tds-summary")
+def tds_summary(company_id: int = Query(...), from_date: date = Query(...), to_date: date = Query(...),
+                db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    """26AS-style rollup: withheld totals per section/kind with challan coverage."""
+    require_company_access(principal, company_id)
+    if to_date < from_date:
+        raise HTTPException(400, "to_date cannot precede from_date")
+    payments = db.scalars(select(Payment).where(
+        Payment.company_id == company_id, Payment.tds_amount > 0,
+        Payment.payment_date >= from_date, Payment.payment_date <= to_date,
+    ).order_by(Payment.payment_date)).all()
+    grouped: dict[tuple[str, str], dict] = {}
+    for payment in payments:
+        kind = "TDS" if payment.payment_type == "payment" else "TCS"
+        key = (payment.tds_section or "", kind)
+        bucket = grouped.setdefault(key, {"payment_count": 0, "gross_amount": ZERO,
+                                          "tax_withheld": ZERO, "with_challan": 0})
+        bucket["payment_count"] += 1
+        bucket["gross_amount"] += Decimal(payment.base_amount)
+        bucket["tax_withheld"] += Decimal(payment.tds_amount)
+        if payment.challan_ref:
+            bucket["with_challan"] += 1
+    return [{"section": section, "kind": kind, "payment_count": vals["payment_count"],
+             "gross_amount": _money(vals["gross_amount"]), "tax_withheld": _money(vals["tax_withheld"]),
+             "with_challan": vals["with_challan"]}
+            for (section, kind), vals in sorted(grouped.items())]

@@ -77,6 +77,11 @@ class PaymentCreate(BaseModel):
     payment_date: date
     amount: Decimal = Field(gt=0)
     exchange_rate: Decimal = Field(default=Decimal("1"), gt=0)
+    tds_section: str = Field(default="", max_length=20)
+
+
+class ChallanIn(BaseModel):
+    challan_ref: str = Field(min_length=1, max_length=80)
 class AllocationCreate(BaseModel):
     invoice_id: int
     amount: Decimal = Field(gt=0)

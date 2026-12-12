@@ -1,6 +1,14 @@
 
 # Changelog
 
+## Unreleased — Phase 3 e-way bills & TDS/TCS withholding
+### Added
+- E-way bills (`eway_bill_records`, migration `20261212_0032`): generate/cancel per posted sales delivery through the same NIC gateway seam as IRN (fail-closed when unconfigured, failures persisted, generation idempotent), with transporter/vehicle/distance/PIN inputs and GSTINs from the seller/buyer records.
+- TDS/TCS withholding: company-configurable rate table (`tds_rates`: section, rate %, threshold, nature, active flag) with CRUD under Finance core. Payments/receipts may name a section; withholding is computed at creation (threshold-aware, atomic — unconfigured sections 409 and persist nothing), stored on the payment (`tds_section`/`tds_rate_pct`/`tds_amount`), and split in the GL journal via the procurement profile's new `tax_withheld_account_id` (TDS: Cr withheld on supplier payments; TCS: Dr withheld on receipts). Challan references can be recorded per payment, and a 26AS-style summary (`/gst/tds-summary`) rolls up gross/withheld/challan coverage by section and kind.
+
+### Changed
+- Backend suite expanded from 233 to 238 passing tests.
+
 ## Unreleased — Phase 3 GST e-invoice IRN & GSTR exports
 ### Added
 - E-invoice registration persistence (`e_invoice_records`, migration `20261212_0031`): per-invoice IRN/ack/QR/status with tenant scoping and audit events. Registration is idempotent (re-registering a registered invoice returns the stored record without a second gateway call), rejects drafts and AP invoices, and fails closed with a persisted `failed` record (409) when the gateway is unconfigured. Registered IRNs can be cancelled with a NIC reason code + remark.

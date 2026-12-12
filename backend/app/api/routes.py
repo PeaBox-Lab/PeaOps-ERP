@@ -42,7 +42,7 @@ from app.domain.models import (
 )
 from .schemas import (
     CompanyCreate, AccountCreate, JournalCreate, PartyCreate, FiscalPeriodCreate,
-    NumberSequenceCreate, BankAccountCreate, InvoiceCreate, PaymentCreate, AllocationCreate,
+    NumberSequenceCreate, BankAccountCreate, InvoiceCreate, PaymentCreate, AllocationCreate, ChallanIn,
     PriceListCreate, SalesQuoteCreate, SalesOrderCreate, QuoteConversion, OrderConfirmation,
     PurchaseRequestCreate, RFQCreate, SupplierQuoteCreate, PurchaseOrderCreate,
     SupplierQuoteConversion, GoodsReceiptCreate, InventoryPolicyCreate, InventoryLotCreate, CycleCountCreate, InventoryMovementCreate, StockTransferCreate, InventoryReservation, PostingProfileCreate,
@@ -316,7 +316,8 @@ def list_payments(company_id: int, db: Session = Depends(get_db),
     return [{"id": x.id, "reference": x.reference, "party_id": x.party_id, "payment_type": x.payment_type,
              "payment_date": x.payment_date, "amount": str(x.amount), "base_amount": str(x.base_amount),
              "exchange_rate": str(x.exchange_rate), "unallocated_amount": str(x.unallocated_amount),
-             "bank_account_id": x.bank_account_id, "status": x.status}
+             "bank_account_id": x.bank_account_id, "status": x.status,
+             "tds_section": x.tds_section, "tds_amount": str(x.tds_amount), "challan_ref": x.challan_ref}
             for x in db.scalars(q).all()]
 
 
@@ -331,7 +332,22 @@ def create_payment(data: PaymentCreate, db: Session = Depends(get_db), principal
         bank = db.get(BankAccount, data.bank_account_id)
         if not bank or bank.company_id != data.company_id: raise HTTPException(404, "Bank account not found for company")
     require_open_period(db, data.company_id, data.payment_date)
-    obj = Payment(**data.model_dump(), unallocated_amount=data.amount)
+    # TDS/TCS withholding (Phase 3): resolved from the configured rate table
+    # before the payment exists, so an unconfigured section fails atomically.
+    from app.domain.models import TdsRate
+    section = (data.tds_section or "").strip().upper()
+    tds_rate = Decimal("0"); tds_amount = Decimal("0.00")
+    if section:
+        rate_row = db.scalar(select(TdsRate).where(
+            TdsRate.company_id == data.company_id, TdsRate.section == section, TdsRate.active.is_(True)))
+        if not rate_row:
+            raise HTTPException(409, f"TDS/TCS section {section} is not configured for this company")
+        tds_rate = Decimal(rate_row.rate_pct)
+        if Decimal(data.amount) >= Decimal(rate_row.threshold_amount or 0):
+            tds_amount = (Decimal(data.amount) * tds_rate / Decimal("100")).quantize(Decimal("0.01"))
+    payload = data.model_dump()
+    payload.update(tds_section=section, tds_rate_pct=tds_rate, tds_amount=tds_amount)
+    obj = Payment(**payload, unallocated_amount=data.amount)
     db.add(obj); db.flush()
     # Atomic GL posting (Phase 2B): same transaction as the payment itself;
     # missing profile/accounts fail the create with 409 and persist nothing.
@@ -341,7 +357,25 @@ def create_payment(data: PaymentCreate, db: Session = Depends(get_db), principal
     return {"id": obj.id, "reference": obj.reference, "exchange_rate": str(obj.exchange_rate),
             "amount": str(obj.amount), "base_amount": str(obj.base_amount),
             "unallocated_amount": str(obj.unallocated_amount), "status": obj.status,
+            "tds_section": obj.tds_section, "tds_rate_pct": str(obj.tds_rate_pct),
+            "tds_amount": str(obj.tds_amount), "challan_ref": obj.challan_ref,
             "journal_entry_id": entry.id if entry else None}
+@router.patch("/payments/{payment_id}/tds-challan")
+def mark_tds_challan(payment_id: int, data: ChallanIn, db: Session = Depends(get_db),
+                     principal=Depends(require_permission("finance:payment"))):
+    """Record the government challan reference for a withholding payment."""
+    payment = db.get(Payment, payment_id)
+    if not payment: raise HTTPException(404, "Payment not found")
+    require_company_access(principal, payment.company_id)
+    if not Decimal(payment.tds_amount or 0) > 0:
+        raise HTTPException(409, "Payment has no tax withheld to deposit against a challan")
+    payment.challan_ref = data.challan_ref.strip()
+    audit(db, "tds_challan", "payment", payment.id, payment.challan_ref, actor=str(principal["sub"]), company_id=payment.company_id)
+    db.commit(); db.refresh(payment)
+    return {"id": payment.id, "challan_ref": payment.challan_ref, "tds_section": payment.tds_section,
+            "tds_amount": str(payment.tds_amount)}
+
+
 @router.post("/payments/{payment_id}/allocate")
 def allocate_payment(payment_id: int, data: AllocationCreate, db: Session = Depends(get_db),
                      principal=Depends(require_permission("finance:payment"))):

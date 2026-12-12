@@ -238,6 +238,10 @@ class Payment(Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
     unallocated_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
     exchange_rate: Mapped[Decimal] = mapped_column(Numeric(18, 6), default=Decimal("1"))
+    tds_section: Mapped[str] = mapped_column(String(20), default="")
+    tds_rate_pct: Mapped[Decimal] = mapped_column(Numeric(8, 4), default=Decimal("0"))
+    tds_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    challan_ref: Mapped[str | None] = mapped_column(String(80), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="posted")
     allocations: Mapped[list[PaymentAllocation]] = relationship(back_populates="payment", cascade="all, delete-orphan")
     @property
@@ -724,6 +728,7 @@ class PostingProfile(Base):
     fx_gain_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
     fx_loss_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
     bank_fee_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
+    tax_withheld_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id", ondelete="SET NULL"), nullable=True)
 
 
 class SalesDelivery(Base):
@@ -1489,6 +1494,36 @@ class EInvoiceRecord(Base):
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class EWayBillRecord(Base):
+    __tablename__ = "eway_bill_records"
+    __table_args__ = (UniqueConstraint("company_id", "delivery_id", name="uq_eway_company_delivery"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    delivery_id: Mapped[int] = mapped_column(ForeignKey("sales_deliveries.id"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
+    ewb_no: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    valid_up_to: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    payload_json: Mapped[str] = mapped_column(Text, default="")
+    error_message: Mapped[str] = mapped_column(Text, default="")
+    generated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class TdsRate(Base):
+    __tablename__ = "tds_rates"
+    __table_args__ = (UniqueConstraint("company_id", "section", name="uq_tds_rate_company_section"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    section: Mapped[str] = mapped_column(String(20))
+    rate_pct: Mapped[Decimal] = mapped_column(Numeric(8, 4))
+    threshold_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=MONEY_ZERO)
+    nature_of_payment: Mapped[str] = mapped_column(Text, default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class ServiceTicket(Base):
