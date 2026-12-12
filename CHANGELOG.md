@@ -1,6 +1,21 @@
 
 # Changelog
 
+## Unreleased — UI revamp iteration 4 (form engine + buried endpoints)
+Screenshots: `docs/audit/ui-revamp-screens/iter4/`.
+
+### Changed
+- Action/edit forms are seeded from the selected row (editing an employee no longer opens blank); settings pages' tab reads **Edit settings** instead of "Create".
+- Line editors use item selects (sales/purchase/BOM lines) instead of raw item IDs; warehouse, project, invoice and finished-item fields converted from number inputs to selects.
+- All hardcoded 2026 date defaults replaced with relative `today()`/`todayPlus(n)` helpers.
+- Actions are gated per-action: read-only users now see GET/download actions (payslip detail, PDFs, exports) instead of losing the whole Actions tab.
+- Convert quote → order moved from Sales Orders to the Quotes page where it belongs; Sales Orders gained **Create integrated invoice (GL)** (idempotency-keyed, posts the atomic GL journal, gated `integration:operate`).
+- Payroll runs gained **statutory summary/register downloads** (`payroll:view`); Trial balance gained a **CSV export** button (`reports:view`) — neither requires the API anymore.
+- Dashboard tiles link to their lists (Sales → invoices, Receivables → ageing, Inventory → balances), the inventory tile no longer shows the unrelated integration-success %, loading tiles show "…" instead of fake ₹0, the AR donut gains an "Other customers" slice, and Quick Actions' invoice link opens the create form.
+
+### Tests
+Playwright 11/11 live (continuously green after the suite's API-login change); `tsc` + production build clean.
+
 ## Unreleased — UI revamp iteration 3 (one Finance module, IA consolidation)
 Screenshots: `docs/audit/ui-revamp-screens/iter3/`.
 

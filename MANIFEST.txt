@@ -190,9 +190,17 @@
 ./docs/audit/ui-revamp-screens/iter3/02-alias-budgets.png
 ./docs/audit/ui-revamp-screens/iter3/03-report-runs.png
 ./docs/audit/ui-revamp-screens/iter3/qa-notes.txt
+./docs/audit/ui-revamp-screens/iter4/01-dashboard-linked-tiles.png
+./docs/audit/ui-revamp-screens/iter4/02-sales-order-create.png
+./docs/audit/ui-revamp-screens/iter4/03-quotes-actions.png
+./docs/audit/ui-revamp-screens/iter4/04-payroll-runs-actions.png
+./docs/audit/ui-revamp-screens/iter4/05-smtp-settings.png
+./docs/audit/ui-revamp-screens/iter4/06-deliver-order.png
+./docs/audit/ui-revamp-screens/iter4/qa-notes.txt
 ./docs/audit/ui-revamp-screens/screenshot-iter1.mjs
 ./docs/audit/ui-revamp-screens/screenshot-iter2.mjs
 ./docs/audit/ui-revamp-screens/screenshot-iter3.mjs
+./docs/audit/ui-revamp-screens/screenshot-iter4.mjs
 ./docs/audit/UI_REVAMP_ROADMAP_2026-12-12.md
 ./docs/audit/USABILITY_AUDIT.md
 ./docs/FEATURE_CATALOG.md

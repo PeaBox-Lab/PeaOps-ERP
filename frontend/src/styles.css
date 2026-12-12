@@ -134,3 +134,8 @@ td{font-variant-numeric:tabular-nums}
 
 /* ===== UI revamp iteration 3: Finance sidebar groups ===== */
 .navGroupLabel{font-size:10px;letter-spacing:1.2px;color:#8fb8a0;margin:10px 10px 3px;font-weight:800;text-transform:uppercase}
+
+/* ===== UI revamp iteration 4: dashboard tiles ===== */
+.heroGrid .metric{color:var(--ink)}
+.metricLink{text-decoration:none;color:var(--ink)}
+.metricLink:hover{border-color:var(--brand)}

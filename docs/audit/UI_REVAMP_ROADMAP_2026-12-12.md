@@ -77,7 +77,16 @@ list endpoints. Evidence: `docs/audit/ui-revamp-screens/iter3/`, Playwright
 - DataTable: humanised headers, union of keys, money/date formatting, skeleton
   loading, "updated HH:MM:SS", page-size selector, `aria-sort`, labelled filter.
 
-### Iteration 4 — One form engine (SpecForm ≈ TypedForm)
+### Iteration 4 — One form engine (SpecForm ≈ TypedForm) ✅ done 2026-12-12
+Real `<form>`s, no auto-selection and no seeded demo values landed in
+Iteration 1; Iteration 4 added row-seeded action/edit forms, item/warehouse/
+project/invoice selects replacing raw-ID inputs, `todayPlus()` date defaults,
+per-action tab visibility, and buried-endpoint homes (integrated invoice,
+convert-on-Quotes, statutory downloads, trial-balance CSV). Evidence:
+`docs/audit/ui-revamp-screens/iter4/`. Remaining polish items are tracked
+below under "Residual".
+
+### Iteration 4 detail
 - Real `<form onSubmit>` (Enter works), inline per-field errors with focus to
   first invalid, sticky footer with error summary.
 - `*_id` number fields → remote selects with "code — name" labels; line editors
@@ -104,6 +113,19 @@ list endpoints. Evidence: `docs/audit/ui-revamp-screens/iter3/`, Playwright
 - Playwright runs (desktop + mobile viewport), screenshots saved under
   `docs/audit/ui-revamp-screens/` (before/after), backend suite, `tsc`, build,
   compose validation, repository check. CHANGELOG/README/roadmap updated.
+
+## Residual (not yet built — honest list)
+- MFA reset page + own-account MFA visibility for non-admins; assign-role
+  action on Users; bulk-import and DSR pages (Administration, super-admin).
+- Milestones as their own list/edit page; service-ticket comment thread read
+  view; IRN/e-way status views; project-tasks listing real tasks of a project.
+- Remaining raw-ID fields without a source registry entry (e.g. transporter,
+  approval `expected_version` auto-fill, BOM component lines inline).
+- Dashboard alerts strip (pending approvals/reorder/overdue counts) and
+  per-widget error states; DataTable money/date column formatting and
+  server-side paging.
+- Frozen baseline migration, Redis rate limiting, HA/PITR runbooks (backend
+  roadmap, unchanged).
 
 ## Compatibility rule
 Page IDs and hash shapes never break: renames are display-only, merges keep

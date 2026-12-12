@@ -1,0 +1,6 @@
+metric links: 3
+line item selects: 1
+convert on Quotes page: true
+statutory summary action: true
+settings tab label: true
+warehouse select in deliver form: true

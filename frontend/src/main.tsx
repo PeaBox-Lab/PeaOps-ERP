@@ -40,7 +40,11 @@ function EntityPage({ page, record, moduleLabel, initialTab }: { page: PageCfg; 
   const writable = page.writePermissions
     ? page.writePermissions.every(permission => hasExactPermission(session, permission))
     : page.writePermission ? hasExactPermission(session, page.writePermission) : canWrite(session);
-  const actions = (page.actions ?? []).filter(a => !a.permission || hasExactPermission(session, a.permission));
+  // Actions are gated per-action (not by page writability): read-only users
+  // still see GET/download actions (payslip detail, statutory exports, PDFs),
+  // writers see everything their permissions allow.
+  const actions = (page.actions ?? []).filter(a =>
+    (a.permission ? hasExactPermission(session, a.permission) : writable || a.method === 'GET'));
   const actionIndex = Math.min(actionIdx, Math.max(0, actions.length - 1));
   const action = actions[actionIndex];
 
@@ -96,24 +100,25 @@ function EntityPage({ page, record, moduleLabel, initialTab }: { page: PageCfg; 
   return (<>
     <header><div><p className="eyebrow">{(moduleLabel ?? 'MODULE').toUpperCase()} / {page.title.toUpperCase()}</p><h1>{page.title}</h1>{page.note && <p>{page.note}</p>}</div><div className="headerActions">{tab === 'view' && <button className="ghost" onClick={() => window.print()}>Print</button>}{page.getPath && <button className="ghost" disabled={loading} onClick={() => void load()}>{loading ? 'Refreshing…' : 'Refresh'}</button>}</div></header>
     {error && <ErrorNote e={error} />}{msg && <Toast msg={msg} />}
-    <div className="tabs" role="tablist" aria-label="Page views">{page.getPath && <button type="button" role="tab" aria-selected={tab === 'view'} className={tab === 'view' ? 'active' : ''} onClick={() => setTab('view')}>View</button>}{writable && (page.post || page.form || page.spec) && <button type="button" role="tab" aria-selected={tab === 'create'} className={tab === 'create' ? 'active' : ''} onClick={() => setTab('create')}>{page.post?.label ?? 'Create'}</button>}{writable && actions.length > 0 && <button type="button" role="tab" aria-selected={tab === 'actions'} className={tab === 'actions' ? 'active' : ''} onClick={() => setTab('actions')}>Actions</button>}{actionValue && tab === 'view' && <span className="selectedChip" role="status">Selected record <b>#{actionValue}</b>{actions.length > 0 && <button type="button" className="ghost small" onClick={() => setTab('actions')}>Actions →</button>}</span>}</div>
+    <div className="tabs" role="tablist" aria-label="Page views">{page.getPath && <button type="button" role="tab" aria-selected={tab === 'view'} className={tab === 'view' ? 'active' : ''} onClick={() => setTab('view')}>View</button>}{writable && (page.post || page.form || page.spec) && <button type="button" role="tab" aria-selected={tab === 'create'} className={tab === 'create' ? 'active' : ''} onClick={() => setTab('create')}>{page.prefill ? 'Edit settings' : page.post?.label ?? 'Create'}</button>}{actions.length > 0 && <button type="button" role="tab" aria-selected={tab === 'actions'} className={tab === 'actions' ? 'active' : ''} onClick={() => setTab('actions')}>Actions</button>}{actionValue && tab === 'view' && <span className="selectedChip" role="status">Selected record <b>#{actionValue}</b>{actions.length > 0 && <button type="button" className="ghost small" onClick={() => setTab('actions')}>Actions →</button>}</span>}</div>
 
     {tab === 'view' && page.getPath && <section className="panel"><DataTable rows={rows} loading={loading} empty={page.empty} selectedId={actionValue || undefined} onRowClick={r => { if (r.id !== undefined) setActionValue(String(r.id)); }} /></section>}
     {tab === 'view' && selectedRow && <section className="panel detailDrawer" aria-label={`Details for record ${actionValue}`}><div className="detailHead"><h2>Record #{actionValue}</h2>{actions.length > 0 && writable && <button type="button" className="primary" onClick={() => setTab('actions')}>Go to actions</button>}<button type="button" className="ghost small" onClick={() => setActionValue('')}>Close</button></div><dl className="detailGrid">{Object.entries(selectedRow).slice(0, 24).map(([k, v]) => <div key={k}><dt>{humanKey(k)}</dt><dd>{/status|outcome/i.test(k) ? <Pill v={v} /> : short(v)}</dd></div>)}</dl></section>}
     {resultRows && <section className="panel resultPanel" aria-label={`Result: ${resultTitle}`}><div className="detailHead"><h2>Result — {resultTitle}</h2><button type="button" className="ghost small" onClick={() => setResultRows(null)}>Close</button></div><DataTable rows={resultRows} loading={false} empty="No result rows" /></section>}
     {tab === 'create' && page.form && <TypedForm kind={page.form} onDone={m => { setMsg(m); void load(); }} />}
     {tab === 'create' && page.spec && !page.form && <SpecForm key={page.prefill ? (rows ? 'prefilled' : 'waiting') : page.id} spec={page.spec} initialValues={page.prefill ? (rows?.[0] as Record<string, unknown> | undefined) : undefined} resolvePath={(_, values) => typeof page.post!.path === 'function' ? page.post!.path(values) : page.post!.path} onDone={m => { setMsg(m); void load(); }} />}
-    {tab === 'actions' && action && <section className="panel"><p className="eyebrow">ACTION</p><h2>{action.label}</h2><div className="formInline">{!action.spec && <Field label="Record ID" value={actionValue} onChange={setActionValue} />}<Select label="Action" value={String(actionIndex)} onChange={v => { const i = Number(v); setActionIdx(i); }} options={actions.map((a, i) => [String(i), a.label])} /></div>{action.spec ? <SpecForm key={`${action.label}:${actionValue}`} spec={action.spec} resolvePath={(id, values) => action.path(id, values)} recordId={true} initialRecord={actionValue} onDone={m => { setMsg(m); void load(); }} /> : <button className="primary" onClick={() => void runAction()}>Run</button>}</section>}
+    {tab === 'actions' && action && <section className="panel"><p className="eyebrow">ACTION</p><h2>{action.label}</h2><div className="formInline">{!action.spec && <Field label="Record ID" value={actionValue} onChange={setActionValue} />}<Select label="Action" value={String(actionIndex)} onChange={v => { const i = Number(v); setActionIdx(i); }} options={actions.map((a, i) => [String(i), a.label])} /></div>{action.spec ? <SpecForm key={`${action.label}:${actionValue}`} spec={action.spec} resolvePath={(id, values) => action.path(id, values)} recordId={true} initialRecord={actionValue} initialValues={selectedRow} onDone={m => { setMsg(m); void load(); }} /> : <button className="primary" onClick={() => void runAction()}>Run</button>}</section>}
   </>);
 }
 
 /* ---------- catalog ---------- */
 const today = () => new Date().toISOString().slice(0, 10);
+const todayPlus = (days: number) => new Date(Date.now() + days * 864e5).toISOString().slice(0, 10);
 
 const SALES_LINES = (label = 'Line items') => ({
   key: 'lines', label, addLabel: 'Add line', minRows: 1,
   columns: [
-    { key: 'item_id', label: 'Item', type: 'number' as const, required: true },
+    { key: 'item_id', label: 'Item', type: 'select' as const, required: true, asNumber: true, optionsFrom: ITEM_SRC },
     { key: 'description', label: 'Description', required: true },
     { key: 'quantity', label: 'Qty', type: 'number' as const, def: '1', required: true },
     { key: 'unit_price', label: 'Unit price', type: 'number' as const, required: true },
@@ -126,7 +131,7 @@ const PURCHASE_LINES = (label = 'Line items') => SALES_LINES(label);
 const ITEM_LINES = (label = 'Lines') => ({
   key: 'lines', label, addLabel: 'Add line', minRows: 1,
   columns: [
-    { key: 'item_id', label: 'Item', type: 'number' as const, required: true },
+    { key: 'item_id', label: 'Item', type: 'select' as const, required: true, asNumber: true, optionsFrom: ITEM_SRC },
     { key: 'description', label: 'Description', required: true },
     { key: 'quantity', label: 'Qty', type: 'number' as const, def: '1', required: true },
     { key: 'estimated_unit_cost', label: 'Est. cost', type: 'number' as const, required: true },
@@ -189,7 +194,7 @@ const M: ModuleCfg[] = [
       ] } },
     ], empty: 'No AP invoices yet.' },
     { id: 'payments', title: 'Payments & allocations', getPath: '/payments', form: 'payment', post: { label: 'Record receipt / payment', path: '/payments', body: '{}' }, actions: [{ label: 'Allocate payment to invoice', path: id => `/payments/${id}/allocate`, body: '{}', spec: { title: 'Allocate payment', fields: [
-      { key: 'invoice_id', label: 'Invoice ID', type: 'number', required: true, def: '1', min: 1 },
+      { key: 'invoice_id', label: 'Invoice', type: 'select', required: true, asNumber: true, optionsFrom: INVOICE_SRC },
       { key: 'amount', label: 'Amount', type: 'number', required: true, def: '295000', min: 0, step: 'any' },
     ] } }, { label: 'Mark TDS challan', method: 'PATCH', path: id => `/payments/${id}/tds-challan`, permission: 'finance:payment', spec: { title: 'Record TDS challan', method: 'PATCH', fields: [
       { key: 'challan_ref', label: 'Challan reference (BSR + challan no.)', required: true, def: '' },
@@ -197,13 +202,13 @@ const M: ModuleCfg[] = [
     { id: 'journal', title: 'Journal entries', getPath: '/journal-entries', form: 'journal', post: { label: 'Create journal', path: '/journal-entries', body: '{}' }, actions: [{ label: 'Post journal (requires approved action)', path: id => `/journal-entries/${id}/post`, body: '{}', query: true, spec: { title: 'Post journal', query: true, fields: [
       { key: 'approval_id', label: 'Approval ID', type: 'number', required: true, min: 1, placeholder: 'Create and approve a journal_entry action first' },
     ] } }], note: 'Journals must be balanced and approved before posting.' },
-    { id: 'trial-balance', title: 'Trial balance', getPath: '/trial-balance', empty: 'Nothing posted yet.' },
+    { id: 'trial-balance', title: 'Trial balance', getPath: '/trial-balance', empty: 'Nothing posted yet.', actions: [{ label: 'Export trial balance CSV', method: 'GET', download: 'trial-balance.csv', permission: 'reports:view', path: () => `/reports/export/trial-balance.csv?company_id=${CID()}` }] },
     { id: 'ageing', title: 'AR/AP ageing', getPath: '/ageing?invoice_type=ar', note: 'Open AR items bucketed by due date. Change invoice_type=ap in the URL for payables.' },
     { id: 'fiscal-periods', title: 'Fiscal periods', getPath: '/fiscal-periods', post: { label: 'Create period', path: '/fiscal-periods', body: '{}' }, spec: { title: 'New fiscal period', fields: [
       { key: 'code', label: 'Code', required: true, def: 'FY26-Q3' },
       { key: 'name', label: 'Name', required: true, def: 'Oct–Dec 2026' },
-      { key: 'start_date', label: 'Start date', type: 'date', required: true, def: '2026-10-01' },
-      { key: 'end_date', label: 'End date', type: 'date', required: true, def: '2026-12-31' },
+      { key: 'start_date', label: 'Start date', type: 'date', required: true, def: today() },
+      { key: 'end_date', label: 'End date', type: 'date', required: true, def: todayPlus(364) },
     ] } },
     { id: 'price-lists', title: 'Price lists', getPath: '/price-lists', post: { label: 'Create price list', path: '/price-lists', body: '{}' }, spec: { title: 'New price list', fields: [
       { key: 'code', label: 'Code', required: true, def: 'STD' },
@@ -212,7 +217,7 @@ const M: ModuleCfg[] = [
       { key: 'valid_from', label: 'Valid from', type: 'date', required: true, def: today() },
       { key: 'valid_until', label: 'Valid until', type: 'date', required: true, def: '2027-03-31' },
     ], lines: { key: 'lines', label: 'Items', addLabel: 'Add item', minRows: 1, columns: [
-      { key: 'item_id', label: 'Item ID', type: 'number', def: '1' },
+      { key: 'item_id', label: 'Item', type: 'select', asNumber: true, optionsFrom: ITEM_SRC },
       { key: 'unit_price', label: 'Unit price', type: 'number', def: '25000' },
     ] } } },
     { id: 'bank-accounts', title: 'Bank accounts', getPath: '/bank-accounts', post: { label: 'Create bank account', path: '/bank-accounts', body: '{}' }, spec: { title: 'New bank account', fields: [
@@ -281,7 +286,7 @@ const M: ModuleCfg[] = [
       { key: 'account_id', label: 'Account', type: 'select', required: true, asNumber: true, optionsFrom: { ...ACCOUNT_SRC } },
       { key: 'cost_center', label: 'Cost centre', def: '' },
       { key: 'period_start', label: 'Start date', type: 'date', required: true, def: today() },
-      { key: 'period_end', label: 'End date', type: 'date', required: true, def: '2026-12-31' },
+      { key: 'period_end', label: 'End date', type: 'date', required: true, def: todayPlus(30) },
       { key: 'amount', label: 'Budget amount', type: 'number', required: true, def: '100000', step: 'any' },
       { key: 'alert_threshold', label: 'Alert at %', type: 'number', def: '80', min: 1, max: 200 },
     ] }, writePermission: 'finance:post', note: 'Cost centre is a grouping label; variance is calculated per account and period.' },
@@ -353,12 +358,16 @@ const M: ModuleCfg[] = [
     { id: 'quotes', title: 'Quotes', getPath: '/sales-quotes', post: { label: 'Create quote', path: '/sales-quotes', body: '{}' }, spec: { title: 'New quotation', fields: [
       { key: 'customer_id', label: 'Customer', type: 'select', required: true, asNumber: true, optionsFrom: { ...CUSTOMER_SRC } },
       { key: 'quote_date', label: 'Quote date', type: 'date', required: true, def: today() },
-      { key: 'valid_until', label: 'Valid until', type: 'date', required: true, def: '2026-12-31' },
+      { key: 'valid_until', label: 'Valid until', type: 'date', required: true, def: todayPlus(30) },
       { key: 'currency', label: 'Currency', def: 'INR' },
       { key: 'notes', label: 'Notes', def: 'Thanks for your business' },
     ], lines: SALES_LINES('Quoted items') }, actions: [{ label: 'Send quote', path: id => `/sales-quotes/${id}/send`, body: '{}' },
       { label: 'Cancel quote', path: id => `/sales-quotes/${id}/cancel`, body: '{}', permission: 'sales:write' },
       { label: 'Download PDF', path: id => `/sales-quotes/${id}/pdf`, body: '{}', method: 'GET' },
+      { label: 'Convert quote → order', path: id => `/sales-quotes/${id}/convert`, body: '{}', permission: 'sales:write', spec: { title: 'Convert quote to order', fields: [
+        { key: 'order_date', label: 'Order date', type: 'date', required: true, def: today() },
+        { key: 'promised_date', label: 'Promised date (optional)', type: 'date' },
+      ] } },
       { label: 'Send email', path: id => `/sales-quotes/${id}/send-email`, body: '{}', spec: { title: 'Send quote by email', fields: [
         { key: 'to_email', label: 'Recipient email', type: 'text', required: true, def: '', placeholder: 'customer@example.com' },
         { key: 'subject', label: 'Subject', def: '', placeholder: 'Leave blank for default' },
@@ -390,16 +399,17 @@ const M: ModuleCfg[] = [
       { label: 'Void delivery', path: (id, values) => `/sales-deliveries/${values?.delivery_id || id}/void`, body: '{}', permission: 'sales:write', spec: { title: 'Void sales delivery', fields: [
         { key: 'delivery_id', label: 'Sales delivery ID', type: 'number', required: true, min: 1 },
       ] } },
-      { label: 'Convert quote → order', path: id => `/sales-quotes/${id}/convert`, body: '{}', spec: { title: 'Convert quote to order', fields: [
-        { key: 'order_date', label: 'Order date', type: 'date', required: true, def: today() },
-        { key: 'promised_date', label: 'Promised date (optional)', type: 'date' },
-      ] } },
       { label: 'Create invoice from order', path: id => `/sales-orders/${id}/invoice`, body: '{}', spec: { title: 'Create invoice', fields: [
         { key: 'invoice_date', label: 'Invoice date', type: 'date', required: true, def: today() },
-        { key: 'due_date', label: 'Due date', type: 'date', required: true, def: '2026-12-17' },
+        { key: 'due_date', label: 'Due date', type: 'date', required: true, def: todayPlus(30) },
+      ] } },
+      { label: 'Create integrated invoice (GL)', path: id => `/sales-orders/${id}/integrated-invoice`, body: '{}', permission: 'integration:operate', spec: { title: 'Integrated invoice (posts GL)', fields: [
+        { key: 'invoice_date', label: 'Invoice date', type: 'date', required: true, def: today() },
+        { key: 'due_date', label: 'Due date', type: 'date', required: true, def: todayPlus(30) },
+        { key: 'idempotency_key', label: 'Idempotency key', required: true, def: `so-inv-${Date.now().toString(36)}`, placeholder: 'Unique per attempt — reuse only to retry the same attempt' },
       ] } },
       { label: 'Deliver order', path: id => `/sales-orders/${id}/deliver`, body: '{}', spec: { title: 'Deliver order', fields: [
-        { key: 'warehouse_id', label: 'Warehouse ID', type: 'number', required: true, def: '1', min: 1 },
+        { key: 'warehouse_id', label: 'Warehouse', type: 'select', required: true, asNumber: true, optionsFrom: WAREHOUSE_SRC },
         { key: 'delivery_date', label: 'Delivery date', type: 'date', required: true, def: today() },
         { key: 'idempotency_key', label: 'Idempotency key', def: '', placeholder: 'auto-generated' },
       ], lines: { key: 'lines', label: 'Items to deliver', addLabel: 'Add line', minRows: 1, columns: [
@@ -417,7 +427,7 @@ const M: ModuleCfg[] = [
   { id: 'procurement', label: 'Procurement', icon: '◔', pages: [
     { id: 'purchase-requests', title: 'Purchase requests', getPath: '/purchase-requests', post: { label: 'Create request', path: '/purchase-requests', body: '{}' }, spec: { title: 'New purchase request', fields: [
       { key: 'request_date', label: 'Request date', type: 'date', required: true, def: today() },
-      { key: 'required_date', label: 'Required date', type: 'date', required: true, def: '2026-12-01' },
+      { key: 'required_date', label: 'Required date', type: 'date', required: true, def: todayPlus(14) },
       { key: 'requester', label: 'Requester', required: true, def: 'admin' },
       { key: 'department', label: 'Department', def: 'Engineering' },
       { key: 'justification', label: 'Justification', def: 'Stock replenishment' },
@@ -425,11 +435,11 @@ const M: ModuleCfg[] = [
     { id: 'rfqs', title: 'RFQs', getPath: '/rfqs', post: { label: 'Create RFQ', path: '/rfqs', body: '{}' }, spec: { title: 'New RFQ', fields: [
       { key: 'purchase_request_id', label: 'Purchase request ID (optional)', type: 'number', min: 1 },
       { key: 'rfq_date', label: 'RFQ date', type: 'date', required: true, def: today() },
-      { key: 'response_due', label: 'Response due', type: 'date', required: true, def: '2026-12-01' },
+      { key: 'response_due', label: 'Response due', type: 'date', required: true, def: todayPlus(14) },
       { key: 'currency', label: 'Currency', def: 'INR' },
       { key: 'notes', label: 'Notes', def: '' },
     ], lines: { key: 'lines', label: 'RFQ items', addLabel: 'Add item', minRows: 1, columns: [
-      { key: 'item_id', label: 'Item ID', type: 'number', def: '1' },
+      { key: 'item_id', label: 'Item', type: 'select', asNumber: true, optionsFrom: ITEM_SRC },
       { key: 'description', label: 'Description', def: 'Bench power supply' },
       { key: 'quantity', label: 'Qty', type: 'number', def: '1' },
     ] } }, actions: [{ label: 'Issue RFQ', path: id => `/rfqs/${id}/issue`, body: '{}' }, { label: 'Cancel RFQ', path: id => `/rfqs/${id}/cancel`, body: '{}', permission: 'procurement:write' }, { label: 'Compare RFQ quotes', path: id => `/rfqs/${id}/comparison`, body: '{}', method: 'GET' }] },
@@ -438,7 +448,7 @@ const M: ModuleCfg[] = [
       { key: 'supplier_id', label: 'Supplier', type: 'select', required: true, asNumber: true, optionsFrom: { ...SUPPLIER_SRC } },
       { key: 'number', label: 'Quote number', required: true, def: 'SQ-0001' },
       { key: 'quote_date', label: 'Quote date', type: 'date', required: true, def: today() },
-      { key: 'valid_until', label: 'Valid until', type: 'date', required: true, def: '2026-12-15' },
+      { key: 'valid_until', label: 'Valid until', type: 'date', required: true, def: todayPlus(30) },
     ], lines: PURCHASE_LINES('Quoted lines') }, actions: [{ label: 'Convert quote → purchase order', path: id => `/supplier-quotes/${id}/convert`, body: '{}', spec: { title: 'Convert to purchase order', fields: [
       { key: 'order_date', label: 'Order date', type: 'date', required: true, def: today() },
       { key: 'promised_date', label: 'Promised date (optional)', type: 'date' },
@@ -457,7 +467,7 @@ const M: ModuleCfg[] = [
       { label: 'Receive goods', path: id => `/purchase-orders/${id}/receipts`, body: '{}', spec: { title: 'Receive goods', fields: [
         { key: 'number', label: 'Receipt number', required: true, def: 'GRN-0001' },
         { key: 'receipt_date', label: 'Receipt date', type: 'date', required: true, def: today() },
-        { key: 'warehouse_id', label: 'Warehouse ID', type: 'number', required: true, def: '1', min: 1 },
+        { key: 'warehouse_id', label: 'Warehouse', type: 'select', required: true, asNumber: true, optionsFrom: WAREHOUSE_SRC },
         { key: 'notes', label: 'Notes', def: '' },
       ], lines: { key: 'lines', label: 'Received items', addLabel: 'Add line', minRows: 1, columns: [
         { key: 'purchase_order_line_id', label: 'PO line ID', type: 'number', def: '1' },
@@ -465,7 +475,7 @@ const M: ModuleCfg[] = [
       ] } } },
       { label: 'Integrated supplier invoice', path: id => `/purchase-orders/${id}/integrated-supplier-invoice`, body: '{}', spec: { title: 'Integrated supplier invoice', fields: [
         { key: 'invoice_date', label: 'Invoice date', type: 'date', required: true, def: today() },
-        { key: 'due_date', label: 'Due date', type: 'date', required: true, def: '2026-12-17' },
+        { key: 'due_date', label: 'Due date', type: 'date', required: true, def: todayPlus(30) },
         { key: 'idempotency_key', label: 'Idempotency key', def: '', placeholder: 'auto-generated' },
         { key: 'quantity_tolerance', label: 'Qty tolerance', type: 'number', def: '0', min: 0, step: 'any' },
         { key: 'price_tolerance_percent', label: 'Price tolerance %', type: 'number', def: '0', min: 0, step: 'any' },
@@ -584,7 +594,7 @@ const M: ModuleCfg[] = [
   ]},
   { id: 'manufacturing', label: 'Manufacturing', icon: '◑', pages: [
     { id: 'boms', title: 'Bills of material', getPath: '/bill-of-materials', post: { label: 'Create BOM', path: '/bill-of-materials', body: '{}' }, spec: { title: 'New BOM', fields: [
-      { key: 'item_id', label: 'Finished item ID', type: 'number', required: true, def: '2', min: 1 },
+      { key: 'item_id', label: 'Finished item', type: 'select', required: true, asNumber: true, optionsFrom: ITEM_SRC },
       { key: 'revision', label: 'Revision', type: 'number', def: '1', min: 1 },
       { key: 'description', label: 'Description', def: 'Bench PSU assembly v1.0' },
     ] }, actions: [{ label: 'Add component line', path: id => `/bill-of-materials/${id}/lines`, body: '{}', spec: { title: 'Add component', fields: [
@@ -596,7 +606,7 @@ const M: ModuleCfg[] = [
       { key: 'number', label: 'Number', required: true, def: 'WO-0001' },
       { key: 'bom_id', label: 'BOM', type: 'select', required: true, asNumber: true, optionsFrom: { ...BOM_SRC } },
       { key: 'status', label: 'Status', type: 'select', def: 'draft', options: [['draft', 'Draft'], ['planned', 'Planned'], ['released', 'Released'], ['completed', 'Completed']] },
-      { key: 'planned_date', label: 'Planned date', type: 'date', required: true, def: '2026-12-01' },
+      { key: 'planned_date', label: 'Planned date', type: 'date', required: true, def: todayPlus(14) },
       { key: 'quantity', label: 'Quantity', type: 'number', def: '10', step: 'any' },
     ] }, actions: [
       { label: 'Issue components', path: id => `/work-orders/${id}/issue`, body: '{}', permission: 'data:write', spec: { title: 'Issue BOM components to WIP', fields: [
@@ -636,7 +646,7 @@ const M: ModuleCfg[] = [
       ] } },
     ], empty: 'No projects yet.' },
     { id: 'tasks', title: 'Project tasks', getPath: '/projects', post: { label: 'Add task', path: v => `/projects/${v.project_id || '1'}/tasks`, body: '{}' }, spec: { title: 'Add task to a project', fields: [
-      { key: 'project_id', label: 'Project ID', type: 'number', required: true, def: '1', min: 1 },
+      { key: 'project_id', label: 'Project', type: 'select', required: true, asNumber: true, optionsFrom: PROJECT_SRC },
       { key: 'name', label: 'Task', required: true, def: 'Requirements workshop' },
       { key: 'description', label: 'Details', def: '' },
       { key: 'order', label: 'Order', type: 'number', def: '1', min: 0 },
@@ -775,7 +785,11 @@ const M: ModuleCfg[] = [
       { key: 'period_start', label: 'Period start', type: 'date', required: true, def: today() },
       { key: 'period_end', label: 'Period end', type: 'date', required: true, def: today() },
       { key: 'period_label', label: 'Label (optional)', def: '', placeholder: '2026-11' },
-    ] }, actions: [{ label: 'Delete payroll run', method: 'DELETE', permission: 'payroll:run', path: id => `/payroll/runs/${id}` }], note: 'Creates one payslip per active employee with a salary structure.', empty: 'No payroll runs yet.' },
+    ] }, actions: [
+      { label: 'Download statutory summary', method: 'GET', download: 'statutory-summary.json', permission: 'payroll:view', path: id => `/payroll/runs/${id}/statutory-summary` },
+      { label: 'Download statutory register', method: 'GET', download: 'statutory-register.json', permission: 'payroll:view', path: id => `/payroll/runs/${id}/statutory-register` },
+      { label: 'Delete payroll run', method: 'DELETE', permission: 'payroll:run', path: id => `/payroll/runs/${id}` },
+    ], note: 'Creates one payslip per active employee with a salary structure.', empty: 'No payroll runs yet.' },
     { id: 'hr-payslips', title: 'Payslips', getPath: '/payroll/payslips', writePermission: 'data:view', actions: [{ label: 'View payslip detail', path: id => `/payroll/payslips/${id}`, method: 'GET' }, { label: 'Delete payslip', method: 'DELETE', permission: 'payroll:run', path: id => `/payroll/payslips/${id}` }], note: 'Select a row, then run the action to see PF/ESI/PT components.', empty: 'No payslips yet.' },
     { id: 'hr-expense-claims', title: 'Expense claims', getPath: '/hr/expense-claims', post: { label: 'Submit claim', path: '/hr/expense-claims', body: '{}' }, writePermission: 'hr:write', spec: { title: 'Expense claim', fields: [
       { key: 'employee_id', label: 'Employee', type: 'select', required: true, asNumber: true, optionsFrom: { ...EMPLOYEE_SRC } },
@@ -832,8 +846,8 @@ const M: ModuleCfg[] = [
   ]},
   { id: 'finance-ops', label: 'Consolidation & Treasury', icon: '◗', pages: [
     { id: 'consolidation', title: 'Ledger consolidation', getPath: '/ledger-consolidations', post: { label: 'New consolidation run', path: '/ledger-consolidations', body: '{}' }, spec: { title: 'New consolidation run', fields: [
-      { key: 'period_start', label: 'Period start', type: 'date', required: true, def: '2026-10-01' },
-      { key: 'period_end', label: 'Period end', type: 'date', required: true, def: '2026-10-31' },
+      { key: 'period_start', label: 'Period start', type: 'date', required: true, def: today() },
+      { key: 'period_end', label: 'Period end', type: 'date', required: true, def: todayPlus(30) },
       { key: 'notes', label: 'Notes', def: 'Q3 consolidation' },
     ] }, empty: 'No consolidations yet.' },
     { id: 'treasury', title: 'Treasury accounts', getPath: '/treasury-accounts', post: { label: 'Create treasury account', path: '/treasury-accounts', body: '{}' }, spec: { title: 'New treasury account', fields: [
@@ -1042,7 +1056,8 @@ const TITLE_OVERRIDES: Record<string, string> = {
 };
 
 function buildModules(): ModuleCfg[] {
-  const byId = new Map(M.map(m => [m.id, m]));
+  const SRC: ModuleCfg[] = M.map(m => ({ ...m, pages: m.pages.map(p => ({ ...p, title: TITLE_OVERRIDES[p.id] ?? p.title })) }));
+  const byId = new Map(SRC.map(m => [m.id, m]));
   const fin = byId.get('finance');
   if (!fin) return M;
   const extra = [...(byId.get('finance-core')?.pages ?? []), ...(byId.get('finance-ops')?.pages ?? [])]
@@ -1069,7 +1084,7 @@ function buildModules(): ModuleCfg[] {
     ] } });
   const financeModule: ModuleCfg = { ...fin, pages };
   const out: ModuleCfg[] = [];
-  for (const m of M) {
+  for (const m of SRC) {
     if (m.id === 'finance') out.push(financeModule);
     else if (m.id === 'finance-core' || m.id === 'finance-ops') continue;
     else if (m.id === 'sales') out.push({ ...m, pages: [...m.pages, { id: 'deliveries', title: 'Sales deliveries', getPath: '/sales-deliveries', empty: 'No sales deliveries yet.' }] });
@@ -1124,26 +1139,32 @@ function Dashboard({ session }: { session: Session }) {
   }, [session.companyId]);
   const n = (v?: string) => Number(v ?? 0);
   const tiles = [
-    { label: 'API status', value: String(ready?.status ?? '…'), detail: ready ? String(ready.database ?? '') : '', tone: ready?.status === 'ready' ? 'ok' : 'warn' },
-    { label: 'Sales (all AR)', value: money(n(kpi?.sales)), detail: `Quote→order ${n(kpi?.quote_conversion_percent).toFixed(0)}% win rate`, tone: '' },
-    { label: 'Receivables', value: money(n(kpi?.receivables)), detail: `${n(kpi?.receivable_days).toFixed(0)} days outstanding`, tone: 'warn' },
-    { label: 'Inventory value', value: money(n(kpi?.inventory_value)), detail: `${n(kpi?.integration_success_percent).toFixed(0)}% integration success`, tone: 'violet' },
+    { label: 'API status', value: String(ready?.status ?? '…'), detail: ready ? String(ready.database ?? '') : '', tone: ready?.status === 'ready' ? 'ok' : 'warn', href: '' },
+    { label: 'Sales (all AR)', value: kpi ? money(n(kpi.sales)) : '…', detail: `Quote→order ${n(kpi?.quote_conversion_percent).toFixed(0)}% win rate`, tone: '', href: '#/finance/invoices' },
+    { label: 'Receivables', value: kpi ? money(n(kpi.receivables)) : '…', detail: `${n(kpi?.receivable_days).toFixed(0)} days outstanding`, tone: 'warn', href: '#/finance/ageing' },
+    { label: 'Inventory value', value: kpi ? money(n(kpi.inventory_value)) : '…', detail: 'Stock on hand at cost', tone: 'violet', href: '#/inventory/balances' },
   ];
   const wc = [
     { label: 'Sales', value: n(kpi?.sales) }, { label: 'Purchases', value: n(kpi?.purchases) }, { label: 'Receivables', value: n(kpi?.receivables) }, { label: 'Payables', value: n(kpi?.payables) }, { label: 'Inventory', value: n(kpi?.inventory_value) },
   ];
   const topCustomers = (sales ?? []).slice(0, 6).map(s => ({ label: s.customer, value: n(s.sales) }));
   const donutParts = (sales ?? []).slice(0, 5).map((s, i) => ({ label: s.customer, value: n(s.outstanding), color: CHART_COLORS[i % CHART_COLORS.length] }));
+  if ((sales ?? []).length > 5) {
+    const other = (sales ?? []).slice(5).reduce((acc, s) => acc + n(s.outstanding), 0);
+    if (other !== 0) donutParts.push({ label: 'Other customers', value: other, color: CHART_COLORS[donutParts.length % CHART_COLORS.length] });
+  }
   return (<>
     <header><div><p className="eyebrow">PEAOPS / COMMAND CENTER</p><h1>{greeting()}, {session.username}</h1><p>Live numbers from the local API.</p></div></header>
     {errs && <ErrorNote e={errs} />}
-    <section className="heroGrid">{tiles.map(t => <div key={t.label} className={`metric ${t.tone}`}><span>{t.label}</span><strong>{t.value}</strong><small>{t.detail}</small></div>)}</section>
+    <section className="heroGrid">{tiles.map(t => t.href
+      ? <a key={t.label} href={t.href} className={`metric metricLink ${t.tone}`}><span>{t.label}</span><strong>{t.value}</strong><small>{t.detail}</small></a>
+      : <div key={t.label} className={`metric ${t.tone}`}><span>{t.label}</span><strong>{t.value}</strong><small>{t.detail}</small></div>)}</section>
     <div className="chartGrid">
       <section className="panel chartCard"><p className="eyebrow">CAPITAL PROFILE</p><h2>Sales vs payables vs stock</h2><HorizontalBarChart data={wc} format={v => `₹ ${(v / 100000).toFixed(1)}L`} /></section>
       <section className="panel chartCard"><p className="eyebrow">TOP CUSTOMERS</p><h2>Billed sales</h2><HorizontalBarChart data={topCustomers} format={v => `₹ ${(v / 100000).toFixed(1)}L`} /></section>
       <section className="panel chartCard donutCard"><p className="eyebrow">OUTSTANDING AR</p><h2>Who owes the most</h2><div className="donutWrap"><Donut parts={donutParts} /><ul className="legend">{donutParts.map(p => <li key={p.label}><i style={{ background: p.color }} />{p.label} <b>{money(p.value)}</b></li>)}</ul></div></section>
     </div>
-    <section className="panel"><p className="eyebrow">QUICK ACTIONS</p><h2>What teams do first</h2><div className="quickLinks"><a href="#/finance/invoices">Create an invoice →</a><a href="#/sales/quotes">Send a quote →</a><a href="#/procurement/purchase-orders">Raise a PO →</a><a href="#/reports/sales-performance">Sales performance →</a>{hasPermission(session, 'admin:*') && <a href="#/admin/approvals">Pending approvals →</a>}</div></section>
+    <section className="panel"><p className="eyebrow">QUICK ACTIONS</p><h2>What teams do first</h2><div className="quickLinks"><a href="#/finance/invoices?tab=create">Create an invoice →</a><a href="#/sales/quotes">Send a quote →</a><a href="#/procurement/purchase-orders">Raise a PO →</a><a href="#/reports/sales-performance">Sales performance →</a>{hasPermission(session, 'admin:*') && <a href="#/admin/approvals">Pending approvals →</a>}</div></section>
   </>);
 }
 
