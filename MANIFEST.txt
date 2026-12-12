@@ -106,6 +106,8 @@
 ./backend/tests/test_integration_rules.py
 ./backend/tests/test_inventory_depth.py
 ./backend/tests/test_inventory_rules.py
+./backend/tests/test_list_endpoints_revamp.py
+./backend/tests/test_login_unknown_company.py
 ./backend/tests/test_oidc_hardening.py
 ./backend/tests/test_peawork_integration.py
 ./backend/tests/test_period_guard.py
@@ -170,6 +172,16 @@
 ./docs/audit/CODE_AUDIT.md
 ./docs/audit/MARKET_GAP_AND_REVAMP_ROADMAP.md
 ./docs/audit/PHASE_A_COMPLETED.md
+./docs/audit/ui-revamp-screens/iter1/01-login.png
+./docs/audit/ui-revamp-screens/iter1/02-dashboard.png
+./docs/audit/ui-revamp-screens/iter1/03-invoices-list.png
+./docs/audit/ui-revamp-screens/iter1/04-invoices-selected.png
+./docs/audit/ui-revamp-screens/iter1/05-invoice-create.png
+./docs/audit/ui-revamp-screens/iter1/06-mobile-dashboard.png
+./docs/audit/ui-revamp-screens/iter1/07-mobile-drawer.png
+./docs/audit/ui-revamp-screens/iter1/qa-notes.txt
+./docs/audit/ui-revamp-screens/screenshot-iter1.mjs
+./docs/audit/UI_REVAMP_ROADMAP_2026-12-12.md
 ./docs/audit/USABILITY_AUDIT.md
 ./docs/FEATURE_CATALOG.md
 ./docs/FINANCE.md

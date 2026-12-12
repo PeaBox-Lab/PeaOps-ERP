@@ -202,6 +202,12 @@ def create_number_sequence(data: NumberSequenceCreate, db: Session = Depends(get
     require_company_access(principal, data.company_id)
     obj = NumberSequence(**data.model_dump()); db.add(obj); db.commit(); db.refresh(obj)
     return {"id": obj.id, "document_type": obj.document_type, "prefix": obj.prefix, "next_number": obj.next_number}
+@router.get("/number-sequences")
+def list_number_sequences(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
+    q = select(NumberSequence).where(NumberSequence.company_id == company_id).order_by(NumberSequence.document_type)
+    return [{"id": x.id, "company_id": x.company_id, "document_type": x.document_type, "prefix": x.prefix,
+             "next_number": x.next_number, "padding": x.padding} for x in db.scalars(q).all()]
 @router.post("/bank-accounts")
 def create_bank_account(data: BankAccountCreate, db: Session = Depends(get_db), principal=Depends(require_permission("finance:configure"))):
     require_company_access(principal, data.company_id)
@@ -828,6 +834,23 @@ def create_goods_receipt(order_id: int, data: GoodsReceiptCreate, db: Session = 
             "order_status": order.status, "receipt_date": receipt.receipt_date}
 
 
+@router.get("/goods-receipts")
+def list_goods_receipts(company_id: int, purchase_order_id: int | None = None, status: str | None = None,
+                        db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
+    q = (select(GoodsReceipt).options(selectinload(GoodsReceipt.lines))
+         .where(GoodsReceipt.company_id == company_id))
+    if purchase_order_id: q = q.where(GoodsReceipt.purchase_order_id == purchase_order_id)
+    if status: q = q.where(GoodsReceipt.status == status)
+    q = q.order_by(GoodsReceipt.receipt_date.desc(), GoodsReceipt.id.desc())
+    return [{"id": x.id, "company_id": x.company_id, "purchase_order_id": x.purchase_order_id,
+             "number": x.number, "receipt_date": x.receipt_date, "warehouse_id": x.warehouse_id,
+             "status": x.status, "notes": x.notes,
+             "lines": [{"id": line.id, "purchase_order_line_id": line.purchase_order_line_id,
+                        "item_id": line.item_id, "quantity": str(line.quantity)} for line in x.lines]}
+            for x in db.scalars(q).all()]
+
+
 
 def ensure_inventory_entities(db: Session, company_id: int, item_id: int, warehouse_id: int):
     item = db.get(Item, item_id); warehouse = db.get(Warehouse, warehouse_id)
@@ -1289,6 +1312,25 @@ def create_posting_profile(data: PostingProfileCreate, db: Session = Depends(get
     return {"id":obj.id,"profile_type":obj.profile_type}
 
 
+@router.get("/integration/posting-profiles")
+def list_posting_profiles(company_id: int, db: Session = Depends(get_db),
+                          principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
+    q = select(PostingProfile).where(PostingProfile.company_id == company_id).order_by(PostingProfile.profile_type)
+    return [{"id": x.id, "company_id": x.company_id, "profile_type": x.profile_type,
+             "receivable_account_id": x.receivable_account_id, "payable_account_id": x.payable_account_id,
+             "revenue_account_id": x.revenue_account_id, "inventory_account_id": x.inventory_account_id,
+             "cogs_account_id": x.cogs_account_id, "expense_account_id": x.expense_account_id,
+             "asset_account_id": x.asset_account_id,
+             "accumulated_depreciation_account_id": x.accumulated_depreciation_account_id,
+             "depreciation_expense_account_id": x.depreciation_expense_account_id,
+             "sales_returns_account_id": x.sales_returns_account_id,
+             "clearing_account_id": x.clearing_account_id, "fx_gain_account_id": x.fx_gain_account_id,
+             "fx_loss_account_id": x.fx_loss_account_id, "bank_fee_account_id": x.bank_fee_account_id,
+             "tax_withheld_account_id": x.tax_withheld_account_id}
+            for x in db.scalars(q).all()]
+
+
 @router.post("/sales-orders/{order_id}/deliver")
 def deliver_sales_order(order_id: int, data: SalesDeliveryCreate, db: Session = Depends(get_db), principal=Depends(require_permission("integration:operate"))):
     from app.domain.integration_rules import validate_delivery_quantities
@@ -1331,6 +1373,24 @@ def deliver_sales_order(order_id: int, data: SalesDeliveryCreate, db: Session = 
     except ValueError as exc:
         db.rollback();raise HTTPException(409,str(exc))
     return {"id":delivery.id,"number":delivery.number,"order_status":order.status,"inventory_cost":str(total_cost),"replayed":False}
+
+
+@router.get("/sales-deliveries")
+def list_sales_deliveries(company_id: int, sales_order_id: int | None = None, status: str | None = None,
+                          db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    require_company_access(principal, company_id)
+    q = (select(SalesDelivery).options(selectinload(SalesDelivery.lines))
+         .where(SalesDelivery.company_id == company_id))
+    if sales_order_id: q = q.where(SalesDelivery.sales_order_id == sales_order_id)
+    if status: q = q.where(SalesDelivery.status == status)
+    q = q.order_by(SalesDelivery.delivery_date.desc(), SalesDelivery.id.desc())
+    return [{"id": x.id, "company_id": x.company_id, "sales_order_id": x.sales_order_id,
+             "number": x.number, "delivery_date": x.delivery_date, "warehouse_id": x.warehouse_id,
+             "status": x.status, "notes": x.notes,
+             "lines": [{"id": line.id, "sales_order_line_id": line.sales_order_line_id,
+                        "item_id": line.item_id, "quantity": str(line.quantity),
+                        "unit_cost": str(line.unit_cost)} for line in x.lines]}
+            for x in db.scalars(q).all()]
 
 
 @router.post("/sales-orders/{order_id}/integrated-invoice")
@@ -1554,6 +1614,41 @@ def record_report_run(data:ReportRunCreate,db:Session=Depends(get_db),principal=
     db.add(obj);db.commit();db.refresh(obj)
     return {"id":obj.id,"report_type":obj.report_type,"status":obj.status,"generated_at":obj.generated_at,
             "row_count":obj.row_count,"generated_by":obj.generated_by,"data":result}
+
+
+def _report_run_view(obj):
+    try: parameters = json.loads(obj.parameters_json or "{}")
+    except (TypeError, ValueError): parameters = {}
+    result = None
+    if obj.result_json:
+        try: result = json.loads(obj.result_json)
+        except (TypeError, ValueError): result = obj.result_json
+    return {"id": obj.id, "company_id": obj.company_id, "saved_report_id": obj.saved_report_id,
+            "report_type": obj.report_type, "parameters": parameters, "status": obj.status,
+            "row_count": obj.row_count, "generated_by": obj.generated_by, "generated_at": obj.generated_at,
+            "result": result, "delivery_status": obj.delivery_status, "delivered_at": obj.delivered_at}
+
+
+@router.get("/reports/runs")
+def list_report_runs(company_id: int, saved_report_id: int | None = None, report_type: str | None = None,
+                     limit: int = Query(default=50, ge=1, le=200), db: Session = Depends(get_db),
+                     principal=Depends(require_permission("reports:view"))):
+    require_company_access(principal, company_id)
+    q = select(ReportRun).where(ReportRun.company_id == company_id)
+    if saved_report_id: q = q.where(ReportRun.saved_report_id == saved_report_id)
+    if report_type: q = q.where(ReportRun.report_type == report_type)
+    q = q.order_by(ReportRun.generated_at.desc(), ReportRun.id.desc()).limit(limit)
+    return [_report_run_view(x) for x in db.scalars(q).all()]
+
+
+@router.get("/saved-reports/{report_id}/runs")
+def list_saved_report_runs(report_id: int, limit: int = Query(default=50, ge=1, le=200),
+                           db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    saved = entity_for_company(db, SavedReport, report_id, principal, "Saved report")
+    q = (select(ReportRun).where(ReportRun.company_id == saved.company_id,
+                                 ReportRun.saved_report_id == saved.id)
+         .order_by(ReportRun.generated_at.desc(), ReportRun.id.desc()).limit(limit))
+    return [_report_run_view(x) for x in db.scalars(q).all()]
 
 
 @router.get("/reports/export/trial-balance.csv")
@@ -1851,7 +1946,12 @@ def login(data:LoginRequest,db:Session=Depends(get_db)):
         if user:
             user.failed_login_count+=1
             if user.failed_login_count>=5:user.locked_until=now+timedelta(minutes=15)
-        db.add(SecurityEvent(company_id=data.company_id,event_type="login",username=data.username,outcome="denied",details="invalid credentials or locked account"));db.commit()
+        # Recording the denied attempt must never mask the 401: for an unknown
+        # company_id the security_events FK would otherwise turn this into a 500.
+        try:
+            db.add(SecurityEvent(company_id=data.company_id,event_type="login",username=data.username,outcome="denied",details="invalid credentials or locked account"));db.commit()
+        except Exception:
+            db.rollback()
         raise HTTPException(401,"Invalid credentials or account unavailable")
     if user.mfa_enabled:
         if not data.mfa_code or not user.mfa_secret or not verify_totp(decrypt_secret(user.mfa_secret), data.mfa_code):

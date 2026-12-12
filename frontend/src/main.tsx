@@ -26,12 +26,12 @@ type PageCfg = {
 };
 type ModuleCfg = { id: string; label: string; icon: string; pages: PageCfg[] };
 
-function EntityPage({ page, record }: { page: PageCfg; record?: string }) {
+function EntityPage({ page, record, moduleLabel }: { page: PageCfg; record?: string; moduleLabel?: string }) {
   const [rows, setRows] = useState<Array<Record<string, unknown>> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(''); const [msg, setMsg] = useState('');
-  const [actionValue, setActionValue] = useState(record ?? '1'); const [actionIdx, setActionIdx] = useState(0);
-  const [tab, setTab] = useState<'view' | 'create' | 'actions'>('view');
+  const [actionValue, setActionValue] = useState(record ?? ''); const [actionIdx, setActionIdx] = useState(0);
+  const [tab, setTab] = useState<'view' | 'create' | 'actions'>(() => page.getPath ? 'view' : 'create');
   const session = loadSession();
   const writable = page.writePermissions
     ? page.writePermissions.every(permission => hasExactPermission(session, permission))
@@ -52,15 +52,15 @@ function EntityPage({ page, record }: { page: PageCfg; record?: string }) {
   }, [page.getPath]);
 
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { setTab('view'); setActionIdx(0); setRows(null); setError(''); setMsg(''); }, [page.id]);
-  useEffect(() => { if (record) { setActionValue(record); setTab('actions'); } }, [record]);
+  useEffect(() => { setTab(page.getPath ? 'view' : 'create'); setActionIdx(0); setRows(null); setError(''); setMsg(''); }, [page.id]); // eslint-disable-line
+  useEffect(() => { if (record) { setActionValue(record); if (actions.length > 0) setTab('actions'); } }, [record]); // eslint-disable-line
 
   const runAction = async () => {
     const a = action; if (!a) return; setError(''); setMsg('');
-    if (a.method === 'DELETE' && !window.confirm(`Delete this record? This cannot be undone.`)) return;
+    if (a.method === 'DELETE' && !window.confirm(`Delete record ${actionValue}? This cannot be undone.`)) return;
     try {
       const actionPath = a.path(actionValue);
-      if (a.method === 'GET' && (a.download || /\.(pdf|xml|csv|xlsx|json)(\?|$)/i.test(actionPath))) {
+      if (a.method === 'GET' && (a.download || /(\/pdf\b|\.(pdf|xml|csv|xlsx)(\?|$))/i.test(actionPath))) {
         if (a.download) await apiDownload(actionPath, a.download);
         else await apiPreview(actionPath);
         setMsg('Document opened');
@@ -72,19 +72,22 @@ function EntityPage({ page, record }: { page: PageCfg; record?: string }) {
         const mailto = String((r as Record<string, unknown>).mailto);
         setMsg('SMTP not configured — opening your mail client…');
         window.open(mailto, '_self');
+      } else if (method === 'GET' && r && typeof r === 'object') {
+        setMsg(`${a.label} complete — see the result in the list below (expand Refresh if needed).`);
       } else {
-        setMsg(`OK: ${JSON.stringify(r)}`);
+        const id = r && typeof r === 'object' ? (r as Record<string, unknown>).number ?? (r as Record<string, unknown>).reference ?? (r as Record<string, unknown>).id : undefined;
+        setMsg(id ? `Done — ${String(id)}` : 'Done successfully');
       }
       void load();
     } catch (err) { setError(err instanceof Error ? err.message : 'Failed'); }
   };
 
   return (<>
-    <header><div><p className="eyebrow">MODULE / {page.title.toUpperCase()}</p><h1>{page.title}</h1>{page.note && <p>{page.note}</p>}</div><div className="headerActions"><button className="ghost" onClick={() => window.print()}>Print</button>{page.getPath && <button className="ghost" onClick={() => void load()}>Refresh</button>}</div></header>
+    <header><div><p className="eyebrow">{(moduleLabel ?? 'MODULE').toUpperCase()} / {page.title.toUpperCase()}</p><h1>{page.title}</h1>{page.note && <p>{page.note}</p>}</div><div className="headerActions">{tab === 'view' && <button className="ghost" onClick={() => window.print()}>Print</button>}{page.getPath && <button className="ghost" disabled={loading} onClick={() => void load()}>{loading ? 'Refreshing…' : 'Refresh'}</button>}</div></header>
     {error && <ErrorNote e={error} />}{msg && <Toast msg={msg} />}
-    <div className="tabs">{page.getPath && <button className={tab === 'view' ? 'active' : ''} onClick={() => setTab('view')}>View</button>}{writable && (page.post || page.form || page.spec) && <button className={tab === 'create' ? 'active' : ''} onClick={() => setTab('create')}>Create</button>}{writable && actions.length > 0 && <button className={tab === 'actions' ? 'active' : ''} onClick={() => setTab('actions')}>Action</button>}</div>
+    <div className="tabs" role="tablist" aria-label="Page views">{page.getPath && <button type="button" role="tab" aria-selected={tab === 'view'} className={tab === 'view' ? 'active' : ''} onClick={() => setTab('view')}>View</button>}{writable && (page.post || page.form || page.spec) && <button type="button" role="tab" aria-selected={tab === 'create'} className={tab === 'create' ? 'active' : ''} onClick={() => setTab('create')}>{page.post?.label ?? 'Create'}</button>}{writable && actions.length > 0 && <button type="button" role="tab" aria-selected={tab === 'actions'} className={tab === 'actions' ? 'active' : ''} onClick={() => setTab('actions')}>Actions</button>}{actionValue && tab === 'view' && <span className="selectedChip" role="status">Selected record <b>#{actionValue}</b>{actions.length > 0 && <button type="button" className="ghost small" onClick={() => setTab('actions')}>Actions →</button>}</span>}</div>
 
-    {tab === 'view' && page.getPath && <section className="panel"><DataTable rows={rows} loading={loading} empty={page.empty} onRowClick={r => { if (r.id !== undefined) setActionValue(String(r.id)); }} /></section>}
+    {tab === 'view' && page.getPath && <section className="panel"><DataTable rows={rows} loading={loading} empty={page.empty} selectedId={actionValue || undefined} onRowClick={r => { if (r.id !== undefined) setActionValue(String(r.id)); }} /></section>}
     {tab === 'create' && page.form && <TypedForm kind={page.form} onDone={m => { setMsg(m); void load(); }} />}
     {tab === 'create' && page.spec && !page.form && <SpecForm key={page.prefill ? (rows ? 'prefilled' : 'waiting') : page.id} spec={page.spec} initialValues={page.prefill ? (rows?.[0] as Record<string, unknown> | undefined) : undefined} resolvePath={(_, values) => typeof page.post!.path === 'function' ? page.post!.path(values) : page.post!.path} onDone={m => { setMsg(m); void load(); }} />}
     {tab === 'actions' && action && <section className="panel"><p className="eyebrow">ACTION</p><h2>{action.label}</h2><div className="formInline">{!action.spec && <Field label="Record ID" value={actionValue} onChange={setActionValue} />}<Select label="Action" value={String(actionIndex)} onChange={v => { const i = Number(v); setActionIdx(i); }} options={actions.map((a, i) => [String(i), a.label])} /></div>{action.spec ? <SpecForm key={`${action.label}:${actionValue}`} spec={action.spec} resolvePath={(id, values) => action.path(id, values)} recordId={true} initialRecord={actionValue} onDone={m => { setMsg(m); void load(); }} /> : <button className="primary" onClick={() => void runAction()}>Run</button>}</section>}
@@ -97,10 +100,10 @@ const today = () => new Date().toISOString().slice(0, 10);
 const SALES_LINES = (label = 'Line items') => ({
   key: 'lines', label, addLabel: 'Add line', minRows: 1,
   columns: [
-    { key: 'item_id', label: 'Item ID', type: 'number' as const, def: '1' },
-    { key: 'description', label: 'Description', def: 'Consulting services' },
-    { key: 'quantity', label: 'Qty', type: 'number' as const, def: '1' },
-    { key: 'unit_price', label: 'Unit price', type: 'number' as const, def: '1000' },
+    { key: 'item_id', label: 'Item', type: 'number' as const, required: true },
+    { key: 'description', label: 'Description', required: true },
+    { key: 'quantity', label: 'Qty', type: 'number' as const, def: '1', required: true },
+    { key: 'unit_price', label: 'Unit price', type: 'number' as const, required: true },
     { key: 'discount_percent', label: 'Disc %', type: 'number' as const, def: '0' },
     { key: 'tax_rate', label: 'Tax %', type: 'number' as const, def: '18' },
   ],
@@ -110,10 +113,10 @@ const PURCHASE_LINES = (label = 'Line items') => SALES_LINES(label);
 const ITEM_LINES = (label = 'Lines') => ({
   key: 'lines', label, addLabel: 'Add line', minRows: 1,
   columns: [
-    { key: 'item_id', label: 'Item ID', type: 'number' as const, def: '1' },
-    { key: 'description', label: 'Description', def: 'Bench power supply' },
-    { key: 'quantity', label: 'Qty', type: 'number' as const, def: '1' },
-    { key: 'estimated_unit_cost', label: 'Est. cost', type: 'number' as const, def: '15000' },
+    { key: 'item_id', label: 'Item', type: 'number' as const, required: true },
+    { key: 'description', label: 'Description', required: true },
+    { key: 'quantity', label: 'Qty', type: 'number' as const, def: '1', required: true },
+    { key: 'estimated_unit_cost', label: 'Est. cost', type: 'number' as const, required: true },
   ],
 });
 
@@ -136,8 +139,8 @@ const PROJECT_SRC = { path: () => `/projects?company_id=${CID()}`, value: 'id', 
 const M: ModuleCfg[] = [
   { id: 'finance', label: 'Finance', icon: '◉', pages: [
     { id: 'accounts', title: 'Chart of accounts', getPath: '/accounts', post: { label: 'Create account', path: '/accounts', body: '{}' }, spec: { title: 'New account', fields: [
-      { key: 'code', label: 'Code', required: true, def: '4001', placeholder: '4001' },
-      { key: 'name', label: 'Account name', required: true, def: 'Sales Revenue' },
+      { key: 'code', label: 'Code', required: true, placeholder: '4001' },
+      { key: 'name', label: 'Account name', required: true, placeholder: 'Sales Revenue' },
       { key: 'account_type', label: 'Type', type: 'select', def: 'asset', options: [['asset', 'Asset'], ['liability', 'Liability'], ['equity', 'Equity'], ['revenue', 'Revenue'], ['expense', 'Expense']] },
     ] }, empty: 'No accounts yet.' },
     { id: 'number-sequences', title: 'Number sequences', post: { label: 'Create sequence', path: '/number-sequences', body: '{}' }, spec: { title: 'New number sequence', fields: [
@@ -896,7 +899,7 @@ const M: ModuleCfg[] = [
     { id: 'users', title: 'Create user', getPath: '/admin/users', post: { label: 'Create user', path: '/admin/users', body: '{}' }, spec: { title: 'New user', fields: [
       { key: 'username', label: 'Username', required: true, def: 'finance.manager' },
       { key: 'display_name', label: 'Display name', required: true, def: 'Finance Manager' },
-      { key: 'password', label: 'Password', required: true, def: 'ChangeMe-Strong-123!', placeholder: '12+ characters' },
+      { key: 'password', label: 'Password', required: true, type: 'password', placeholder: '12+ characters — set a real password' },
     ] }, note: 'Passwords must be ≥ 12 characters.' },
     { id: 'roles', title: 'Create role', getPath: '/admin/roles', post: { label: 'Create role', path: '/admin/roles', body: '{}' }, spec: { title: 'New role', fields: [
       { key: 'code', label: 'Code', required: true, def: 'finance_manager' },
@@ -1076,10 +1079,17 @@ function App() {
   useEffect(() => {
     const h = () => { setRoute(parseHash()); setNavOpen(false); };
     const s = () => setSession(loadSession());
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setNavOpen(false); };
     window.addEventListener('hashchange', h);
     window.addEventListener(SESSION_EVENT, s);
-    return () => { window.removeEventListener('hashchange', h); window.removeEventListener(SESSION_EVENT, s); };
+    window.addEventListener('keydown', k);
+    return () => { window.removeEventListener('hashchange', h); window.removeEventListener(SESSION_EVENT, s); window.removeEventListener('keydown', k); };
   }, []);
+  useEffect(() => {
+    document.title = route.module === 'dashboard' ? 'Overview · PeaOps ERP'
+      : route.module === 'search' ? `Search: ${safeDecode(route.page)} · PeaOps ERP`
+      : `${MODULES.find(m => m.id === route.module)?.pages.find(p => p.id === route.page)?.title ?? route.module} · PeaOps ERP`;
+  }, [route]);
 
   if (!session) return <Login onLogin={() => setSession(loadSession())} />;
   if (session.mustChangePassword) return <ForcePasswordChange onChanged={() => setSession(loadSession())} />;
@@ -1090,25 +1100,25 @@ function App() {
 
   return (<div className="appShell">
     {navOpen && <button className="navScrim" aria-label="Close navigation" onClick={() => setNavOpen(false)} />}
-    <aside className={`sidebar${navOpen ? ' open' : ''}`}>
+    <aside id="primary-sidebar" className={`sidebar${navOpen ? ' open' : ''}`} aria-hidden={undefined}>
       <div className="brandBlock"><div className="brand"><i>pea</i>Ops <b>ERP</b></div><small>v0.8.2 • on-prem LIVE</small></div>
       <CompanySwitcher onSwitch={s => { setSession(s); window.location.hash = '#/dashboard'; }} />
       <nav className="sideNav">
-        <a href="#/dashboard" className={route.module === 'dashboard' ? 'active' : ''}><span>⌂</span>Overview</a>
+        <a href="#/dashboard" aria-current={route.module === 'dashboard' ? 'page' : undefined} className={route.module === 'dashboard' ? 'active' : ''}><span aria-hidden="true">⌂</span>Overview</a>
         {session?.permissions?.includes('super_admin:*') && (
-          <a href="#/admin/add-company" className={route.module === 'admin' && route.page === 'add-company' ? 'active' : ''}><span>+</span>Add company</a>
+          <a href="#/admin/add-company" aria-current={route.module === 'admin' && route.page === 'add-company' ? 'page' : undefined} className={route.module === 'admin' && route.page === 'add-company' ? 'active' : ''}><span aria-hidden="true">+</span>Add company</a>
         )}
         <SearchBox onSubmit={q => { window.location.hash = `#/search/${encodeURIComponent(q)}`; }} />
-        {visibleModules.map(m => <details key={m.id} className="navGroup" open={route.module === m.id}><summary>{m.label}</summary>{m.pages.map(p => <a key={p.id} href={`#/${m.id}/${p.id}`} className={route.module === m.id && route.page === p.id ? 'active' : ''}><span>{m.icon}</span>{p.title}</a>)}</details>)}
+        {visibleModules.map(m => <details key={m.id} className="navGroup" open={route.module === m.id}><summary>{m.label}</summary>{m.pages.map(p => <a key={p.id} href={`#/${m.id}/${p.id}`} aria-current={route.module === m.id && route.page === p.id ? 'page' : undefined} className={route.module === m.id && route.page === p.id ? 'active' : ''}>{p.title}</a>)}</details>)}
       </nav>
       <div className="sideFooter"><div className="who"><b>{session.username}</b><small>Company #{session.companyId}</small></div><button className="textBtn" onClick={() => { void logout().then(() => setSession(null)); }}>Sign out →</button></div>
     </aside>
     <main className="content">
-      <button className="mobileNavToggle" onClick={() => setNavOpen(true)} aria-expanded={navOpen}>☰ Menu</button>
+      <button type="button" className="mobileNavToggle" onClick={() => setNavOpen(true)} aria-expanded={navOpen} aria-controls="primary-sidebar">☰ Menu</button>
       {route.module === 'dashboard' && <Dashboard session={session} />}
       {route.module === 'admin' && route.page === 'add-company' && <AddCompanyForm />}
       {route.module === 'search' && <SearchResults query={safeDecode(route.page)} />}
-      {activeModule && activePage && <EntityPage key={`${activeModule.id}/${activePage.id}`} page={activePage} record={route.record} />}
+      {activeModule && activePage && <EntityPage key={`${activeModule.id}/${activePage.id}`} page={activePage} record={route.record} moduleLabel={activeModule.label} />}
       {activeModule && !activePage && <header><div><p className="eyebrow">{activeModule.label.toUpperCase()}</p><h1>{activeModule.label}</h1></div></header>}
       {activeModule && <nav className="tabs tabsFooter">{activeModule.pages.map(p => <a key={p.id} className={route.page === p.id ? 'active' : ''} href={`#/${activeModule.id}/${p.id}`}>{p.title}</a>)}</nav>}
       {!activeModule && route.module !== 'dashboard' && <p className="muted">Unknown module. <a href="#/dashboard">Go to overview →</a></p>}

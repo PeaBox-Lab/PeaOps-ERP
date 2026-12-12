@@ -1,0 +1,97 @@
+# UI Revamp Roadmap — 2026-12-12
+
+Goal: keep **every feature and every existing hash route** (`#/module/page[/record]`,
+all 99 registry pages + dashboard/search/add-company), but make the app simple,
+clean and usable: one Finance home, visible record selection, real forms, no
+dangerous seeded defaults, working PDF downloads, a usable mobile drawer, and a
+consistent design-token system (with dark mode).
+
+Baseline audits (2026-12-12, three parallel agents): UX structure, visual design
+system, feature→page map. Root causes they agree on:
+
+- `styles.css` carries two generations; at ≤1000px the sidebar is `display:none`
+  and the ≤860px drawer never restores it → no navigation on phone/tablet.
+- Row click only hides the selected id in state; record deep-links land on a
+  bare Action form; 6 create-only pages open blank (default tab `view` with no
+  View tab); 4 of 5 PDF actions fall through to a JSON dump of binary.
+- Forms auto-select the first customer/item/account, seed demo values and even a
+  ready-to-submit password; they are not `<form>`s, so `required` never fires and
+  errors render far from the submit button.
+- Finance is split across three modules (Finance / Finance core / Consolidation),
+  six pages duplicate another page's list, and several backend capabilities
+  (posting profiles, integrated invoicing path, payroll statutory exports, MFA
+  reset, role assignment, bulk import, DSR, milestones list, ticket comments…)
+  are unreachable or buried in manual-ID dropdowns.
+
+## Iterations (each committed, tested, screenshot-QA'd)
+
+### Iteration 1 — P0 correctness + design tokens ✅ done 2026-12-12
+Evidence: `docs/audit/ui-revamp-screens/iter1/` (login, dashboard, invoice list
+with selected row, blank-by-default invoice form, mobile drawer). Playwright
+9/9 live; backend 247 passed. Also fixed en route: unknown-company login 500
+(FK on security event), and the Windows-generated lockfiles missing Linux-only
+`uvloop` (Docker `--require-hashes` build failed) — both pinned/tested.
+
+### Iteration 1 detail
+- Mobile/tablet drawer fixed: single 1000px nav breakpoint, `display:flex`
+  restored, Escape/scrim close, focusable toggle.
+- Design tokens (`:root` custom properties, light + `prefers-color-scheme: dark`),
+  base button/input sizing (40px targets), one strong `:focus-visible` ring,
+  AA-safe muted text, required-field `*`, `role=status/alert`, sticky form
+  action bar, selected-row treatment, `prefers-reduced-motion` guard.
+- Create-only pages open on Create; tab labels use `post.label` ("New invoice").
+- PDF/download detection: any GET action whose path contains `/pdf` (or ends
+  `.pdf/.xml/.csv/.xlsx`) or has `download` goes through preview/download —
+  never `JSON.stringify` of a blob.
+- No auto-first-option in SpecForm (blank "Select…" placeholder, required
+  validation), no seeded password/reference defaults in typed forms, invoice
+  party not auto-selected; add `aria-label`s to line inputs/remove buttons.
+- Docker runtime-lock build failure investigated (see QA notes).
+
+### Iteration 2 — Router v2 + shell
+- Hash query support (`?tab=&q=&from=&to=&action=`) with legacy URLs unchanged;
+  module roots redirect to first page; real 404; `document.title` per page;
+  breadcrumb `Finance / Invoices`; top segmented sub-nav replaces footer strip.
+- Topbar page-search combobox searching the page registry + entity hits.
+- Company name always visible in topbar; switch preserves current route.
+
+### Iteration 3 — EntityPage v2 + DataTable v2
+- Selected-row highlight + sticky "selected record" chip; record segment opens
+  a detail drawer (fields + actions) instead of a hidden ID; row kebab actions
+  for the common operations; exports as header buttons.
+- GET/report actions render a result panel (table) — no JSON toasts.
+- DataTable: humanised headers, union of keys, money/date formatting, skeleton
+  loading, "updated HH:MM:SS", page-size selector, `aria-sort`, labelled filter.
+
+### Iteration 4 — One form engine (SpecForm ≈ TypedForm)
+- Real `<form onSubmit>` (Enter works), inline per-field errors with focus to
+  first invalid, sticky footer with error summary.
+- `*_id` number fields → remote selects with "code — name" labels; line editors
+  become labelled stacked cards on mobile with per-line totals; journal lines
+  removable; unbalanced journal blocks Save.
+- Edit/PATCH forms seeded from the selected row; stale hardcoded 2026 dates →
+  `todayPlus(n)` helper; settings pages become prefilled **Edit** forms.
+
+### Iteration 5 — IA consolidation (features retained, aliases kept)
+- Finance / Finance core / Consolidation & Treasury → one **Finance** module
+  with groups (Accounting, Receivables & payables, Banking & treasury,
+  Budgets/FX/assets, India tax). Retired hashes alias to canonical pages
+  (record segment preserved), e.g. `finance-core/fc-journal-reversals/5` →
+  `finance/journal/5`.
+- Orphan backends get homes: posting profiles, number sequences, report runs,
+  statutory exports (download), MFA reset + per-page permission for own MFA,
+  assign-role action, bulk import, DSR, item edit, trial-balance CSV button,
+  IRN/e-way status views, milestones page, ticket comment thread, integrated
+  invoice action on Sales orders, convert-quote on Quotes, project-tasks fix.
+- Dashboard: per-widget skeleton/error (never fake ₹0), linked tiles, alerts
+  strip, donut "Other", as-of timestamp.
+
+### Iteration 6 — QA, screenshots, docs
+- Playwright runs (desktop + mobile viewport), screenshots saved under
+  `docs/audit/ui-revamp-screens/` (before/after), backend suite, `tsc`, build,
+  compose validation, repository check. CHANGELOG/README/roadmap updated.
+
+## Compatibility rule
+Page IDs and hash shapes never break: renames are display-only, merges keep
+aliases forever, and a route-inventory check (registry ids extracted and
+asserted resolvable) guards every refactor step.

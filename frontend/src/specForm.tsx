@@ -92,34 +92,8 @@ export default function SpecForm({ spec, resolvePath, recordId, initialRecord, i
   const [error, setError] = useState(''); const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
   const remote = useRemoteOptions(spec.fields);
   const lineRemote = useLineRemoteOptions(spec.lines?.columns);
-  // Pre-select the first remote option for required selects that have no value yet.
-  useEffect(() => {
-    const patch: Record<string, string> = {};
-    for (const f of spec.fields) {
-      if (f.required && f.optionsFrom && !values[f.key]) {
-        const first = remote[f.key]?.[0];
-        if (first) patch[f.key] = first[0];
-      }
-    }
-    if (Object.keys(patch).length) setValues(s => ({ ...s, ...patch }));
-  }, [remote]); // eslint-disable-line
-  // Pre-select the first line remote option for each required/placeholder line field that is blank.
-  useEffect(() => {
-    const patch: Record<number, Record<string, string>> = {};
-    for (let i = 0; i < lineRows.length; i++) {
-      const row = lineRows[i];
-      for (const c of spec.lines?.columns ?? []) {
-        if (c.optionsFrom && !row[c.key]) {
-          const first = lineRemote[c.key]?.[0];
-          if (first) {
-            patch[i] = patch[i] ?? {};
-            patch[i][c.key] = first[0];
-          }
-        }
-      }
-    }
-    if (Object.keys(patch).length) setLineRows(rows => rows.map((r, i) => patch[i] ? { ...r, ...patch[i] } : r));
-  }, [lineRemote]); // eslint-disable-line
+  // Deliberately no auto-selection: the user must choose a customer/item/account
+  // explicitly (auto-picking the first row created wrong-customer documents).
 
   const set = (k: string, v: string) => setValues(s => ({ ...s, [k]: v }));
   const setLine = (i: number, k: string, v: string) => setLineRows(rows => rows.map((r, j) => j === i ? { ...r, [k]: v } : r));
@@ -140,6 +114,11 @@ export default function SpecForm({ spec, resolvePath, recordId, initialRecord, i
         else payload[f.key] = v;
       }
       if (spec.lines) {
+        for (let i = 0; i < lineRows.length; i++) {
+          for (const c of spec.lines.columns) {
+            if (c.required && !(lineRows[i][c.key] ?? '').trim()) throw new Error(`Line ${i + 1}: ${c.label} is required`);
+          }
+        }
         payload[spec.lines.key] = lineRows.map(r => {
           const line: Record<string, unknown> = {};
           for (const c of spec.lines!.columns) {
@@ -171,8 +150,7 @@ export default function SpecForm({ spec, resolvePath, recordId, initialRecord, i
   };
 
   return (
-    <section className="panel typedForm">
-      <p className="eyebrow">GUIDED FORM</p>
+    <form className="panel typedForm" onSubmit={e => { e.preventDefault(); void submit(); }}>
       <h2>{spec.title}</h2>
       {error && <ErrorNote e={error} />}{msg && <Toast msg={msg} />}
       {recordId && <Field label="Record ID" value={record} onChange={setRecord} required />}
@@ -180,12 +158,12 @@ export default function SpecForm({ spec, resolvePath, recordId, initialRecord, i
         {spec.fields.map(f => {
           const opts = f.options ?? remote[f.key];
           if (f.type === 'select' || f.optionsFrom) {
-            const choices: Array<[string, string]> = f.optionsFrom && !f.required
-              ? [['', f.placeholder ?? '— Use default —'], ...(opts ?? [])]
+            const choices: Array<[string, string]> = f.optionsFrom
+              ? [['', f.placeholder ?? 'Select…'], ...(opts ?? [])]
               : (opts ?? []);
-            return <Select key={f.key} label={f.label} value={values[f.key]} onChange={v => set(f.key, v)} options={choices} />;
+            return <Select key={f.key} label={f.label} value={values[f.key]} onChange={v => set(f.key, v)} options={choices} required={f.required} />;
           }
-          if (f.type === 'textarea') return <label key={f.key} className="field wide"><span>{f.label}</span><textarea className="jsonArea small" rows={3} value={values[f.key]} onChange={e => set(f.key, e.target.value)} /></label>;
+          if (f.type === 'textarea') return <label key={f.key} className="field wide"><span>{f.label}{f.required && <span className="req" aria-hidden="true"> *</span>}</span><textarea className="jsonArea small" rows={3} required={f.required} aria-required={f.required || undefined} value={values[f.key]} onChange={e => set(f.key, e.target.value)} /></label>;
           if (f.type === 'checkbox') return <label key={f.key} className="checkField"><input type="checkbox" checked={values[f.key] === 'true'} onChange={e => set(f.key, String(e.target.checked))} /><span>{f.label}</span></label>;
           return <Field key={f.key} label={f.label} type={f.type ?? 'text'} value={values[f.key]} onChange={v => set(f.key, v)} required={f.required} placeholder={f.placeholder} min={f.min} max={f.max} step={f.step} />;
         })}
@@ -200,27 +178,31 @@ export default function SpecForm({ spec, resolvePath, recordId, initialRecord, i
                 const opts = c.optionsFrom ? lineRemote[c.key] : undefined;
                 if (c.optionsFrom) {
                   return (
-                    <select key={c.key} value={row[c.key]} onChange={e => setLine(i, c.key, e.target.value)} required={c.required}>
+                    <select key={c.key} aria-label={`${c.label} (line ${i + 1})`} value={row[c.key]} onChange={e => setLine(i, c.key, e.target.value)} required={c.required}>
+                      <option value="">Select…</option>
                       {(opts ?? []).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                     </select>
                   );
                 }
-                return <input key={c.key} type={c.type === 'number' ? 'number' : 'text'} step="any" placeholder={c.placeholder ?? c.label} value={row[c.key]} onChange={e => setLine(i, c.key, e.target.value)} />;
+                return <input key={c.key} aria-label={`${c.label} (line ${i + 1})`} type={c.type === 'number' ? 'number' : 'text'} step="any" required={c.required} placeholder={c.placeholder ?? c.label} value={row[c.key]} onChange={e => setLine(i, c.key, e.target.value)} />;
               })}
-              <button className="textBtn" onClick={() => removeLine(i)}>✕</button>
+              <button type="button" className="textBtn" aria-label={`Remove line ${i + 1}`} disabled={lineRows.length <= (spec.lines?.minRows ?? 1)} onClick={() => removeLine(i)}>✕</button>
             </div>
           ))}
-          <button className="ghost small" onClick={addLine}>+ {spec.lines.addLabel ?? 'Add row'}</button>
+          <button type="button" className="ghost small" onClick={addLine}>+ {spec.lines.addLabel ?? 'Add row'}</button>
         </>
       )}
-      <div className="formActions"><button className="primary" disabled={busy} onClick={() => void submit()}>{busy ? 'Saving…' : 'Submit'}</button></div>
-    </section>
+      <div className="formActions"><button type="submit" className="primary" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button></div>
+    </form>
   );
 }
 
 function msgFor(res: unknown, path: string): string {
+  void path;
   const r = res as Record<string, unknown> | null;
-  if (!r) return `OK — server accepted ${path}`;
-  const id = r.id ?? r.number ?? r['id'];
-  return id ? `Saved (id/number: ${String(id)})` : 'Saved successfully';
+  if (!r) return 'Saved successfully';
+  const label = r.number ?? r.reference ?? r.code ?? r.name;
+  const id = r.id;
+  if (label) return `Saved — ${String(label)}`;
+  return id ? `Saved (record ${String(id)})` : 'Saved successfully';
 }

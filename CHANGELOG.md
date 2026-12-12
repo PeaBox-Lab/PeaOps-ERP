@@ -1,6 +1,27 @@
 
 # Changelog
 
+## Unreleased — UI revamp iteration 1 (P0 fixes + design tokens)
+Roadmap: `docs/audit/UI_REVAMP_ROADMAP_2026-12-12.md`. Screenshots:
+`docs/audit/ui-revamp-screens/iter1/`.
+
+### Fixed
+- **Mobile/tablet navigation**: the ≤860px drawer never restored `display` from the ≤1000px `display:none` block, and 861–1000px had no navigation at all. Single 1000px drawer breakpoint now; Escape closes; verified live at 390px.
+- **PDF downloads**: AP invoice, quote, sales-order and PO "Download PDF" actions dumped binary as JSON text. Download detection now treats any `/pdf` GET (and `.pdf/.xml/.csv/.xlsx`) as a document.
+- **Login to an unknown company returned 500** (security_events FK violation on the denied-login insert) instead of 401; event recording can no longer mask auth failures. Regression tests added.
+- **Docker image build**: hashed lockfiles were generated on Windows, so Linux-only `uvloop` (via `uvicorn[standard]`) was never pinned and `--require-hashes` installs failed on Linux. `uvloop==0.24.0` (non-Windows marker) pinned in `requirements.txt` and both lockfiles; Docker build and fresh-venv Windows install both verified.
+
+### Changed
+- Design tokens (`:root` custom properties, dark-scheme remap), 40px button/input targets, one strong focus ring, AA-safe muted text, required-field `*`, `role=status/alert`, sticky form action bars, `prefers-reduced-motion` guard.
+- Create-only pages (run-report, PeaWork pull/import, number sequences) now open on their form instead of a blank panel; tabs show real labels ("Create invoice", "Save connection", "Actions"); breadcrumbs show the module name; `document.title` follows the route.
+- Row selection is visible: selected-row highlight, keyboard-selectable rows, and a "Selected record #N" chip with an Actions shortcut.
+- Forms no longer auto-select the first customer/item/account or seed demo values (invoice party/lines, payment/journal references, account code/name, user password). SpecForm/TypedForm are real `<form>`s (Enter submits, native `required` works); line fields are labelled; unbalanced journals and incomplete invoice lines are blocked client-side.
+- DataTable: humanised headers, union of row keys, skeleton loading, `aria-sort`.
+- New read-only backend lists (tenant-scoped): posting profiles, number sequences, report runs (+ per-saved-report runs), sales deliveries, goods receipts — ready for the Iteration-5 IA homes.
+
+### Tests
+Backend 247 passed (242 + 3 list-endpoint + 2 login regressions). Frontend `tsc` + build clean; Playwright suite 9/9 against the live Docker stack (2 expectations updated for the new tab labels/selection flow); screenshot QA in `docs/audit/ui-revamp-screens/iter1/`.
+
 ## Unreleased — Phase 4 container hardening & repository cleanup
 ### Added
 - Container hardening: every service image pinned by digest (postgres, nginx, Prometheus, Alertmanager, postgres-exporter, Grafana, and both Dockerfiles' base images; Dependabot `docker` ecosystems keep them current), `no-new-privileges` everywhere, `cap_drop: [ALL]` + read-only rootfs with tmpfs `/tmp` on the API, read-only rootfs with tmpfs cache/run dirs on web and proxy, and CPU/memory limits per service. `db` keeps default capabilities for its entrypoint.

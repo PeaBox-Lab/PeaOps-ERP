@@ -42,3 +42,71 @@
   .lineTableHead,.lineRow{overflow-x:auto}
 }
 @media(max-width:520px){.heroGrid{grid-template-columns:1fr}.chartGrid{grid-template-columns:1fr}.loginWrap{min-height:auto}.loginArt{display:none}}
+
+/* ===== UI revamp 2026-12-12: design tokens + P0 fixes (later cascade wins) ===== */
+:root{
+  color-scheme:light dark;
+  --bg:#f4f6f5; --surface:#fff; --surface-2:#fbfcfa;
+  --ink:#17222b; --ink-2:#35473e; --muted:#52615a;
+  --line:#dbe2df; --line-soft:#e5eae7;
+  --brand:#197357; --brand-hover:#125c45; --brand-soft:#def3e8;
+  --focus:#0b5cab;
+  --radius-md:8px; --radius-lg:12px;
+  --shadow-sm:0 1px 3px #18223014;
+}
+@media (prefers-color-scheme:dark){
+  :root{ --bg:#101613; --surface:#171f1b; --surface-2:#1c2622; --ink:#e6ede8; --ink-2:#c3d2c8; --muted:#a9bfb2; --line:#2b3b33; --line-soft:#223129; --focus:#8ab8ff; --brand-soft:#1d3a2d; }
+  .content{background:var(--bg)}
+  .panel,.metric,.loginCard{background:var(--surface);color:var(--ink);border-color:var(--line)}
+  .field input,.field select,.lineRow input,.lineRow select,.tableTools input,.formGrid input,.formGrid select,.loginCard input{background:var(--surface-2);color:var(--ink);border-color:var(--line)}
+  .ghost{background:var(--surface-2);color:var(--ink);border-color:var(--line)}
+  .tabs button,.tabs a{background:var(--surface);color:var(--ink);border-color:var(--line)}
+  .tabs .active{background:var(--brand);color:#fff}
+  .table th,.table td,th,td{border-bottom-color:var(--line-soft)}
+  .eyebrow{color:var(--muted)!important}
+  .muted,.metric span,.metric small,header p{color:var(--muted)}
+}
+body{font-size:14px;line-height:1.5;color:var(--ink);background:var(--bg)}
+button,input,select,textarea{font:inherit}
+button{min-height:40px}
+.primary,.ghost{padding:0 16px;border-radius:var(--radius-md);font-weight:600;min-height:40px}
+.primary:hover{background:var(--brand-hover)}
+.primary:disabled,.ghost:disabled{opacity:.55;cursor:not-allowed}
+.ghost.small,.pager button{min-height:36px}
+.textBtn{min-height:36px;min-width:36px;padding:0 8px}
+:where(a,button,input,select,textarea,summary):focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+:focus{outline:none}
+.req{color:#b42318;font-weight:800}
+.field input,.field select,.formGrid input,.formGrid select{min-height:42px}
+input[type="checkbox"]{min-height:auto;width:20px;height:20px}
+.checkField{display:flex;gap:var(--space-2,8px);align-items:center;min-height:40px;font-size:13px;font-weight:600;color:var(--ink-2)}
+.field .wide,.formGrid .wide{grid-column:1/-1}
+.selectedRow{background:var(--brand-soft)!important}
+.selectedChip{display:inline-flex;gap:8px;align-items:center;background:var(--brand-soft);border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:12px;margin-left:8px}
+.skeletonRow{height:18px;border-radius:6px;background:linear-gradient(90deg,#e8edea,#f5f8f6,#e8edea);margin:10px 0;animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:.6}50%{opacity:1}}
+.formActions{position:sticky;bottom:0;background:var(--surface);padding:12px 0;border-top:1px solid var(--line-soft);z-index:2}
+.table th{font-size:12px;color:var(--muted)}
+td{font-variant-numeric:tabular-nums}
+.lineRow.journal,.lineTableHead.journal{grid-template-columns:1.4fr 110px 110px 1fr 36px}
+.sideNav a{min-height:40px;padding:9px 12px}
+.navGroup a{min-height:38px}
+.headerActions{flex-wrap:wrap}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+/* Single nav breakpoint: drawer must restore display (fixes ≤1000px dead zone) */
+@media(max-width:1000px){
+  .appShell{display:block}
+  .mobileNavToggle{display:inline-flex;align-items:center;gap:6px}
+  .sidebar{display:flex;position:fixed;left:0;top:0;bottom:0;width:min(86vw,320px);z-index:21;transform:translateX(-105%);transition:transform .18s ease;height:100dvh}
+  .sidebar.open{transform:translateX(0)}
+  .content{max-width:100%}
+}
+@media(max-width:640px){
+  .formInline{flex-direction:column;align-items:stretch}
+  .lineRow,.lineTableHead{min-width:0}
+  .donutWrap{flex-wrap:wrap}
+  .barRow{grid-template-columns:90px 1fr 70px}
+  .tableTools{flex-wrap:wrap}
+  .tableTools input{width:100%;max-width:none}
+}
+@media(pointer:coarse){input,select,textarea{font-size:16px}}
