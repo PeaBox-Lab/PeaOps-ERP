@@ -1,6 +1,18 @@
 
 # Changelog
 
+## Unreleased — Phase 4 release evidence (CI gates & reproducibility)
+### Added
+- **PostgreSQL migration job** in CI: fresh PG16 database → `alembic upgrade head` → `downgrade -1` → upgrade → `alembic check`, with `auto_create_schema=false` so the chain itself (not `create_all`) builds the schema. The backend test job stays on the fast SQLite path; `tests/conftest.py` now honours `PEAOPS_TEST_DATABASE_URL` so the full suite can run against PostgreSQL unchanged.
+- **k6 write-path gate** (`deployment/load/k6-write.js` + CI job): authenticated item/invoice create + invoice post (atomic GL) under load against the seeded demo stack, with failure-rate and p95 thresholds. Complements the read-only smoke script.
+- **Restore-drill CI job**: seeds the production stack, runs `backup.sh`, then `restore_drill.sh` into an isolated database with checksum + row-count verification.
+- **Hashed lockfiles**: `backend/requirements.lock` (full dev+CI set incl. pinned `pip-audit==2.10.1`) and `backend/requirements.runtime.lock` (production image), both generated with `--generate-hashes` and verified to install cleanly in fresh venvs. CI installs and the backend Dockerfile use `--require-hashes`; lockfiles are required files in `repository_check.py`.
+- **Pinned actions:** every third-party action across build-test, security-scan and release workflows is pinned by commit SHA (resolved via `ls-remote`, tagged in comments; Dependabot's weekly github-actions updates maintain them). Bandit now also scans deployment scripts; pip-audit audits the lockfile.
+- **Release provenance:** release archives get an `attest-build-provenance` attestation (id-token/attestations permissions) alongside SBOM and SHA-256.
+
+### Changed
+- Production compose enables the report scheduler.
+
 ## Unreleased — Phase 3 scheduled-report email delivery & payroll statutory exports
 ### Added
 - Scheduled-report email delivery (migration `20261212_0033`): saved reports can carry a `delivery_email`; completed scheduled runs email the persisted result JSON as an attachment via a new `send_text_email` helper (env or DB SMTP, secrets decrypted). Delivery outcome is recorded on the run (`delivery_status`: `sent`/`skipped`/`failed`, `delivered_at`); unconfigured SMTP skips gracefully and transport failures mark the delivery failed without failing the run. The schedule endpoint accepts/validates `delivery_email`, and saved-report listings expose schedule + delivery fields.

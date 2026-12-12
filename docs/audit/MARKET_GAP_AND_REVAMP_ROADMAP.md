@@ -375,6 +375,13 @@ and a 26AS-style summary (`20261212_0032`). Suite at 238 tests.
 runs email persisted results (`delivery_status` sent/skipped/failed,
 `20261212_0033`); payroll statutory summary + per-employee register
 (PF/ESI/PT/TDS, UAN/PAN) for challan preparation. Suite at 242 tests.
+
+**Done later 2026-12-12 (Phase 4 release evidence):** PostgreSQL migration
+CI job (upgrade/downgrade/upgrade + `alembic check`, no `create_all`),
+k6 write-path gate and backup/restore-drill CI jobs, hashed lockfiles
+(verified fresh-venv installs), SHA-pinned actions maintained by
+Dependabot, release build-provenance attestation. First green Actions run
+of the new jobs is the remaining evidence step.
 1. Sweep legacy `routes.py`: per-endpoint `require_permission` +
    `require_company_access`/`entity_for_company` on every route; validate
    every foreign ID against the company (BOM, maintenance, treasury,

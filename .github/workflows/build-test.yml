@@ -10,6 +10,51 @@ on:
 permissions: {contents: read}
 
 jobs:
+  migrations-pg:
+    # Real PostgreSQL migration proof: fresh DB -> head -> downgrade head-1
+    # -> head, on the same Postgres the production compose ships. The main
+    # backend job keeps its fast SQLite path (conftest honours
+    # PEAOPS_TEST_DATABASE_URL when set).
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: peaops_mig
+          POSTGRES_USER: peaops
+          POSTGRES_PASSWORD: peaops
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: |
+          pip install --require-hashes -r backend/requirements.lock
+      - name: Alembic upgrade/downgrade/upgrade on PostgreSQL
+        working-directory: backend
+        env:
+          PEAOPS_DATABASE_URL: postgresql+psycopg://peaops:peaops@localhost:5432/peaops_mig
+          PEAOPS_SECRET_KEY: ci-migration-secret-key-long-enough-1234567890
+          PEAOPS_ENVIRONMENT: staging
+          PEAOPS_ALLOWED_ORIGINS: https://ci.example.com
+          PEAOPS_AUTO_CREATE_SCHEMA: "false"
+        run: |
+          python -m alembic heads
+          python -m alembic upgrade head
+          python -m alembic downgrade -1
+          python -m alembic upgrade head
+          python -m alembic current
+          python -m alembic check
+
   backend:
     runs-on: ubuntu-latest
     services:
@@ -27,27 +72,24 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install -r backend/requirements-dev.txt
+          pip install --require-hashes -r backend/requirements.lock
       - name: Run tests
         working-directory: backend
-        env:
-          PEAOPS_DATABASE_URL: postgresql+psycopg://peaops:peaops@localhost:5432/peaops
         run: python -m pytest -q
 
   frontend:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
       - name: Install dependencies
@@ -58,7 +100,7 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Provision compose secrets and local certificate
         working-directory: deployment/server
         run: |
@@ -109,7 +151,7 @@ jobs:
             -f deployment/server/docker-compose.production.yml \
             exec -T -e PYTHONPATH=/app api python /tmp/seed_demo_transactions.py
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
       - name: Install dependencies and browsers
@@ -118,6 +160,123 @@ jobs:
         run: cd frontend && npx playwright test
         env:
           E2E_BASE_URL: http://localhost:8090
+      - name: Dump Compose logs on failure
+        if: failure()
+        run: docker compose --env-file deployment/server/.env.production -f deployment/server/docker-compose.production.yml logs --no-color
+
+  load-test:
+    # Write-path k6 gate against the seeded demo stack (production compose
+    # + local demo proxy on 8090). Thresholds live in the script; a breach
+    # fails the job. No demo-password default is baked into the gate env.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Provision compose secrets and local certificate
+        working-directory: deployment/server
+        run: |
+          cat > .env.production <<EOF
+          POSTGRES_DB=peaops
+          POSTGRES_USER=peaops
+          POSTGRES_PASSWORD=$(openssl rand -hex 32)
+          PEAOPS_SECRET_KEY=$(openssl rand -hex 48)
+          PEAOPS_ALLOWED_ORIGINS=https://localhost
+          PEAOPS_ACCESS_TOKEN_MINUTES=15
+          HTTP_PORT=80
+          HTTPS_PORT=443
+          EOF
+          mkdir -p certs
+          openssl req -x509 -nodes -newkey rsa:2048 -days 1 \
+            -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+            -keyout certs/privkey.pem -out certs/fullchain.pem
+          chmod 600 certs/privkey.pem
+      - name: Start stack and seed
+        run: |
+          docker compose --env-file deployment/server/.env.production \
+            -f deployment/server/docker-compose.production.yml \
+            -f deployment/server/docker-compose.local.yml up -d --build
+          for i in $(seq 1 90); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8090/api/v1/health/ready || true)
+            [ "$code" = "200" ] && break
+            sleep 2
+          done
+          curl -fsS http://localhost:8090/api/v1/health/ready
+          docker compose --env-file deployment/server/.env.production \
+            -f deployment/server/docker-compose.production.yml \
+            cp deployment/server/scripts/seed_pilot_demo.py api:/tmp/seed_pilot_demo.py
+          docker compose --env-file deployment/server/.env.production \
+            -f deployment/server/docker-compose.production.yml \
+            exec -T -e PYTHONPATH=/app api python /tmp/seed_pilot_demo.py
+          docker compose --env-file deployment/server/.env.production \
+            -f deployment/server/docker-compose.production.yml \
+            cp deployment/server/scripts/seed_demo_transactions.py api:/tmp/seed_demo_transactions.py
+          docker compose --env-file deployment/server/.env.production \
+            -f deployment/server/docker-compose.production.yml \
+            exec -T -e PYTHONPATH=/app api python /tmp/seed_demo_transactions.py
+      - name: Run k6 write-path gate
+        uses: grafana/setup-k6-action@c47136d33d365efbeb9ae7266908b5dcf98cdece # v1.3.0
+      - name: k6 run
+        env:
+          BASE_URL: http://localhost:8090
+          ADMIN_PASSWORD: Admin@123456
+          COMPANY_ID: "1"
+          VUS: "10"
+          DURATION: "30s"
+        run: k6 run deployment/load/k6-write.js
+      - name: Dump Compose logs on failure
+        if: failure()
+        run: docker compose --env-file deployment/server/.env.production -f deployment/server/docker-compose.production.yml logs --no-color
+
+  restore-drill:
+    # Backup -> restore into an isolated database -> row-count sanity, via
+    # the same scripts operators run (backup.sh + restore_drill.sh).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Provision compose secrets and local certificate
+        working-directory: deployment/server
+        run: |
+          cat > .env.production <<EOF
+          POSTGRES_DB=peaops
+          POSTGRES_USER=peaops
+          POSTGRES_PASSWORD=$(openssl rand -hex 32)
+          PEAOPS_SECRET_KEY=$(openssl rand -hex 48)
+          PEAOPS_ALLOWED_ORIGINS=https://localhost
+          PEAOPS_ACCESS_TOKEN_MINUTES=15
+          HTTP_PORT=80
+          HTTPS_PORT=443
+          EOF
+          mkdir -p certs
+          openssl req -x509 -nodes -newkey rsa:2048 -days 1 \
+            -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+            -keyout certs/privkey.pem -out certs/fullchain.pem
+          chmod 600 certs/privkey.pem
+          mkdir -p backups
+          chmod 700 backups
+      - name: Start stack and seed
+        run: |
+          docker compose --env-file deployment/server/.env.production \
+            -f deployment/server/docker-compose.production.yml up -d --build
+          for i in $(seq 1 90); do
+            code=$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/api/v1/health/ready || true)
+            [ "$code" = "200" ] && break
+            sleep 2
+          done
+          curl -fsSk https://localhost/api/v1/health/ready
+          docker compose --env-file deployment/server/.env.production \
+            -f deployment/server/docker-compose.production.yml \
+            cp deployment/server/scripts/seed_pilot_demo.py api:/tmp/seed_pilot_demo.py
+          docker compose --env-file deployment/server/.env.production \
+            -f deployment/server/docker-compose.production.yml \
+            exec -T -e PYTHONPATH=/app api python /tmp/seed_pilot_demo.py
+      - name: Backup and restore drill
+        working-directory: deployment/server
+        run: |
+          docker compose --env-file .env.production \
+            -f docker-compose.production.yml exec -T db /opt/peaops/scripts/backup.sh
+          dump=$(ls -t backups/*.dump | head -n 1)
+          test -n "$dump"
+          echo "Backup archive: $dump"
+          bash scripts/restore_drill.sh "$dump"
       - name: Dump Compose logs on failure
         if: failure()
         run: docker compose --env-file deployment/server/.env.production -f deployment/server/docker-compose.production.yml logs --no-color

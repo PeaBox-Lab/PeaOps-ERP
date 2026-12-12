@@ -1,6 +1,17 @@
 
 # Production Readiness Checklist - v0.8
 
+> **2026-12-12 status addendum:** CI now gates releases on tests + security
+> scans, a dedicated PostgreSQL migration job (upgrade → downgrade →
+> upgrade → `alembic check`), a k6 write-path load gate, and a
+> backup/restore drill against the seeded stack; dependencies install from
+> hashed lockfiles and third-party actions are pinned by commit SHA;
+> release archives carry SPDX SBOM + SHA-256 + build-provenance attestation.
+> The first green run of the new jobs on GitHub Actions is the remaining
+> evidence step (workflows are syntax-validated and script-verified locally,
+> but Actions itself could not be run from the dev workstation). Items below
+> predate MFA/SSO/SBOM delivery and should be read with this addendum.
+
 v0.8 is a **production foundation and controlled-pilot candidate**, not unrestricted GA. A deployment may advance only when accountable owners verify each applicable gate.
 
 ## Release and change control

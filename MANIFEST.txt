@@ -87,6 +87,8 @@
 ./backend/app/services/search.py
 ./backend/Dockerfile
 ./backend/requirements-dev.txt
+./backend/requirements.lock
+./backend/requirements.runtime.lock
 ./backend/requirements.txt
 ./backend/scripts_bootstrap_admin.py
 ./backend/tests/conftest.py
@@ -136,6 +138,7 @@
 ./deployment/desktop/uninstall-desktop-launcher.ps1
 ./deployment/desktop/uninstall-desktop-launcher.sh
 ./deployment/load/k6-smoke.js
+./deployment/load/k6-write.js
 ./deployment/local/README.md
 ./deployment/monitoring/alertmanager.yml
 ./deployment/monitoring/alerts.yml
