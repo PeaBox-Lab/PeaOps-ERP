@@ -32,7 +32,7 @@ test('print button renders', async ({ page }) => {
 test('protected invoice PDF downloads with the session token', async ({ page }) => {
   await page.goto(`${BASE}/#/finance/invoices`, { waitUntil: 'domcontentloaded' });
   await page.locator('tbody tr').first().click();
-  await page.getByRole('button', { name: 'Actions' }).click();
+  await page.getByRole('tab', { name: 'Actions' }).click();
   await page.getByLabel('Action').selectOption({ label: 'Download PDF' });
   const [download] = await Promise.all([
     page.waitForEvent('download', { timeout: 15_000 }),

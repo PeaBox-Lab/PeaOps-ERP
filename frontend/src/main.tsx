@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
 import { api, apiDownload, apiPreview, API_ROOT, loadSession, logout, saveSession, SESSION_EVENT, money, type Session } from './api';
-import { DataTable, ErrorNote, Field, Select, Toast } from './ui';
+import { DataTable, ErrorNote, Field, Select, Toast, humanKey, short, Pill } from './ui';
 import TypedForm, { type TypedFormKind } from './typedForms';
 import SpecForm, { type FormSpec } from './specForm';
 import { HorizontalBarChart, Donut, CHART_COLORS } from './charts';
@@ -26,12 +26,14 @@ type PageCfg = {
 };
 type ModuleCfg = { id: string; label: string; icon: string; pages: PageCfg[] };
 
-function EntityPage({ page, record, moduleLabel }: { page: PageCfg; record?: string; moduleLabel?: string }) {
+function EntityPage({ page, record, moduleLabel, initialTab }: { page: PageCfg; record?: string; moduleLabel?: string; initialTab?: string }) {
   const [rows, setRows] = useState<Array<Record<string, unknown>> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(''); const [msg, setMsg] = useState('');
   const [actionValue, setActionValue] = useState(record ?? ''); const [actionIdx, setActionIdx] = useState(0);
-  const [tab, setTab] = useState<'view' | 'create' | 'actions'>(() => page.getPath ? 'view' : 'create');
+  const [resultRows, setResultRows] = useState<Array<Record<string, unknown>> | null>(null);
+  const [resultTitle, setResultTitle] = useState('');
+  const [tab, setTab] = useState<'view' | 'create' | 'actions'>(() => initialTab === 'create' ? 'create' : initialTab === 'actions' ? 'actions' : page.getPath ? 'view' : 'create');
   const session = loadSession();
   const writable = page.writePermissions
     ? page.writePermissions.every(permission => hasExactPermission(session, permission))
@@ -52,8 +54,13 @@ function EntityPage({ page, record, moduleLabel }: { page: PageCfg; record?: str
   }, [page.getPath]);
 
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { setTab(page.getPath ? 'view' : 'create'); setActionIdx(0); setRows(null); setError(''); setMsg(''); }, [page.id]); // eslint-disable-line
-  useEffect(() => { if (record) { setActionValue(record); if (actions.length > 0) setTab('actions'); } }, [record]); // eslint-disable-line
+  useEffect(() => { setTab(initialTab === 'create' ? 'create' : initialTab === 'actions' ? 'actions' : page.getPath ? 'view' : 'create'); setActionIdx(0); setRows(null); setResultRows(null); setError(''); setMsg(''); }, [page.id]); // eslint-disable-line
+  // A record deep-link selects the record and opens its detail drawer on the
+  // View tab (legacy links without ?tab= still work: they land on the list
+  // with the record selected and its details + Actions shortcut visible).
+  useEffect(() => { if (record) setActionValue(record); }, [record]);
+  useEffect(() => { if (initialTab === 'create') setTab('create'); else if (initialTab === 'actions') setTab('actions'); else if (initialTab === 'view') setTab('view'); }, [initialTab]);
+  const selectedRow = actionValue ? rows?.find(r => r.id !== undefined && String(r.id) === actionValue) : undefined;
 
   const runAction = async () => {
     const a = action; if (!a) return; setError(''); setMsg('');
@@ -73,7 +80,9 @@ function EntityPage({ page, record, moduleLabel }: { page: PageCfg; record?: str
         setMsg('SMTP not configured — opening your mail client…');
         window.open(mailto, '_self');
       } else if (method === 'GET' && r && typeof r === 'object') {
-        setMsg(`${a.label} complete — see the result in the list below (expand Refresh if needed).`);
+        setResultTitle(a.label);
+        setResultRows(Array.isArray(r) ? r as Array<Record<string, unknown>> : [r as Record<string, unknown>]);
+        setMsg(`${a.label} complete — result below.`);
       } else {
         const id = r && typeof r === 'object' ? (r as Record<string, unknown>).number ?? (r as Record<string, unknown>).reference ?? (r as Record<string, unknown>).id : undefined;
         setMsg(id ? `Done — ${String(id)}` : 'Done successfully');
@@ -88,6 +97,8 @@ function EntityPage({ page, record, moduleLabel }: { page: PageCfg; record?: str
     <div className="tabs" role="tablist" aria-label="Page views">{page.getPath && <button type="button" role="tab" aria-selected={tab === 'view'} className={tab === 'view' ? 'active' : ''} onClick={() => setTab('view')}>View</button>}{writable && (page.post || page.form || page.spec) && <button type="button" role="tab" aria-selected={tab === 'create'} className={tab === 'create' ? 'active' : ''} onClick={() => setTab('create')}>{page.post?.label ?? 'Create'}</button>}{writable && actions.length > 0 && <button type="button" role="tab" aria-selected={tab === 'actions'} className={tab === 'actions' ? 'active' : ''} onClick={() => setTab('actions')}>Actions</button>}{actionValue && tab === 'view' && <span className="selectedChip" role="status">Selected record <b>#{actionValue}</b>{actions.length > 0 && <button type="button" className="ghost small" onClick={() => setTab('actions')}>Actions →</button>}</span>}</div>
 
     {tab === 'view' && page.getPath && <section className="panel"><DataTable rows={rows} loading={loading} empty={page.empty} selectedId={actionValue || undefined} onRowClick={r => { if (r.id !== undefined) setActionValue(String(r.id)); }} /></section>}
+    {tab === 'view' && selectedRow && <section className="panel detailDrawer" aria-label={`Details for record ${actionValue}`}><div className="detailHead"><h2>Record #{actionValue}</h2>{actions.length > 0 && writable && <button type="button" className="primary" onClick={() => setTab('actions')}>Go to actions</button>}<button type="button" className="ghost small" onClick={() => setActionValue('')}>Close</button></div><dl className="detailGrid">{Object.entries(selectedRow).slice(0, 24).map(([k, v]) => <div key={k}><dt>{humanKey(k)}</dt><dd>{/status|outcome/i.test(k) ? <Pill v={v} /> : short(v)}</dd></div>)}</dl></section>}
+    {resultRows && <section className="panel resultPanel" aria-label={`Result: ${resultTitle}`}><div className="detailHead"><h2>Result — {resultTitle}</h2><button type="button" className="ghost small" onClick={() => setResultRows(null)}>Close</button></div><DataTable rows={resultRows} loading={false} empty="No result rows" /></section>}
     {tab === 'create' && page.form && <TypedForm kind={page.form} onDone={m => { setMsg(m); void load(); }} />}
     {tab === 'create' && page.spec && !page.form && <SpecForm key={page.prefill ? (rows ? 'prefilled' : 'waiting') : page.id} spec={page.spec} initialValues={page.prefill ? (rows?.[0] as Record<string, unknown> | undefined) : undefined} resolvePath={(_, values) => typeof page.post!.path === 'function' ? page.post!.path(values) : page.post!.path} onDone={m => { setMsg(m); void load(); }} />}
     {tab === 'actions' && action && <section className="panel"><p className="eyebrow">ACTION</p><h2>{action.label}</h2><div className="formInline">{!action.spec && <Field label="Record ID" value={actionValue} onChange={setActionValue} />}<Select label="Action" value={String(actionIndex)} onChange={v => { const i = Number(v); setActionIdx(i); }} options={actions.map((a, i) => [String(i), a.label])} /></div>{action.spec ? <SpecForm key={`${action.label}:${actionValue}`} spec={action.spec} resolvePath={(id, values) => action.path(id, values)} recordId={true} initialRecord={actionValue} onDone={m => { setMsg(m); void load(); }} /> : <button className="primary" onClick={() => void runAction()}>Run</button>}</section>}
@@ -1061,12 +1072,36 @@ function Dashboard({ session }: { session: Session }) {
 }
 
 /* ---------- shell ---------- */
-type Route = { module: string; page: string; record?: string };
+type Route = { module: string; page: string; record?: string; query: Record<string, string> };
 function parseHash(): Route {
-  const h = window.location.hash.replace(/^#\/?/, '');
-  if (!h) return { module: 'dashboard', page: '' };
-  const [module, page, record] = h.split('/');
-  return { module, page: page ?? '', record };
+  const raw = window.location.hash.replace(/^#\/?/, '');
+  const [pathPart, queryPart] = raw.split('?');
+  const query: Record<string, string> = {};
+  if (queryPart) new URLSearchParams(queryPart).forEach((v, k) => { query[k] = v; });
+  if (!pathPart) return { module: 'dashboard', page: '', query };
+  const [module, page, record] = pathPart.split('/');
+  return { module, page: page ?? '', record, query };
+}
+
+/** Topbar combobox: find any of the ~99 pages by title (entity search stays in the sidebar). */
+function PageSearch({ modules }: { modules: ModuleCfg[] }) {
+  const [q, setQ] = useState(''); const [open, setOpen] = useState(false);
+  const term = q.trim().toLowerCase();
+  const hits = term ? modules.flatMap(m => m.pages.filter(p => p.title.toLowerCase().includes(term) || m.label.toLowerCase().includes(term)).map(p => ({ m, p }))).slice(0, 8) : [];
+  const go = (hash: string) => { setQ(''); setOpen(false); window.location.hash = hash; };
+  return (
+    <div className="pageSearch">
+      <input aria-label="Find a page" placeholder="Find a page… (e.g. tria…" value={q}
+        onChange={e => { setQ(e.target.value); setOpen(true); }}
+        onFocus={() => setOpen(true)}
+        onKeyDown={e => { if (e.key === 'Enter' && hits[0]) { e.preventDefault(); go(`#/${hits[0].m.id}/${hits[0].p.id}`); } if (e.key === 'Escape') setOpen(false); }} />
+      {open && hits.length > 0 && (
+        <ul className="pageSearchResults" role="listbox" aria-label="Matching pages">
+          {hits.map(({ m, p }) => <li key={`${m.id}/${p.id}`}><button type="button" onClick={() => go(`#/${m.id}/${p.id}`)}><span>{p.title}</span><small>{m.label}</small></button></li>)}
+        </ul>
+      )}
+    </div>
+  );
 }
 function safeDecode(value: string): string {
   try { return decodeURIComponent(value); } catch { return value; }
@@ -1076,6 +1111,15 @@ function App() {
   const [session, setSession] = useState<Session | null>(() => loadSession());
   const [route, setRoute] = useState<Route>(() => parseHash());
   const [navOpen, setNavOpen] = useState(false);
+  const [companyName, setCompanyName] = useState('');
+  useEffect(() => {
+    if (!session) { setCompanyName(''); return; }
+    let cancelled = false;
+    api<Array<{ id: number; name?: string; code?: string }>>('/me/companies')
+      .then(rows => { if (!cancelled) { const c = rows.find(r => r.id === session.companyId); setCompanyName(c?.name ?? c?.code ?? ''); } })
+      .catch(() => { if (!cancelled) setCompanyName(''); });
+    return () => { cancelled = true; };
+  }, [session?.companyId]); // eslint-disable-line
   useEffect(() => {
     const h = () => { setRoute(parseHash()); setNavOpen(false); };
     const s = () => setSession(loadSession());
@@ -1090,6 +1134,13 @@ function App() {
       : route.module === 'search' ? `Search: ${safeDecode(route.page)} · PeaOps ERP`
       : `${MODULES.find(m => m.id === route.module)?.pages.find(p => p.id === route.page)?.title ?? route.module} · PeaOps ERP`;
   }, [route]);
+  // Module root (#/finance) redirects to its first page instead of a dead heading.
+  // (Must stay above the early returns below — hooks order.)
+  useEffect(() => {
+    if (!session || !route.module || route.module === 'dashboard' || route.module === 'search' || route.page) return;
+    const m = MODULES.filter(x => hasPermission(session, moduleReadPermission(x.id))).find(x => x.id === route.module);
+    if (m?.pages[0]) window.location.hash = `#/${m.id}/${m.pages[0].id}`;
+  }, [route, session]);
 
   if (!session) return <Login onLogin={() => setSession(loadSession())} />;
   if (session.mustChangePassword) return <ForcePasswordChange onChanged={() => setSession(loadSession())} />;
@@ -1102,7 +1153,7 @@ function App() {
     {navOpen && <button className="navScrim" aria-label="Close navigation" onClick={() => setNavOpen(false)} />}
     <aside id="primary-sidebar" className={`sidebar${navOpen ? ' open' : ''}`} aria-hidden={undefined}>
       <div className="brandBlock"><div className="brand"><i>pea</i>Ops <b>ERP</b></div><small>v0.8.2 • on-prem LIVE</small></div>
-      <CompanySwitcher onSwitch={s => { setSession(s); window.location.hash = '#/dashboard'; }} />
+      <CompanySwitcher onSwitch={s => { setSession(s); }} />
       <nav className="sideNav">
         <a href="#/dashboard" aria-current={route.module === 'dashboard' ? 'page' : undefined} className={route.module === 'dashboard' ? 'active' : ''}><span aria-hidden="true">⌂</span>Overview</a>
         {session?.permissions?.includes('super_admin:*') && (
@@ -1114,14 +1165,27 @@ function App() {
       <div className="sideFooter"><div className="who"><b>{session.username}</b><small>Company #{session.companyId}</small></div><button className="textBtn" onClick={() => { void logout().then(() => setSession(null)); }}>Sign out →</button></div>
     </aside>
     <main className="content">
-      <button type="button" className="mobileNavToggle" onClick={() => setNavOpen(true)} aria-expanded={navOpen} aria-controls="primary-sidebar">☰ Menu</button>
+      <div className="topbar">
+        <button type="button" className="mobileNavToggle" onClick={() => setNavOpen(true)} aria-expanded={navOpen} aria-controls="primary-sidebar">☰ Menu</button>
+        <nav className="crumbs" aria-label="Breadcrumb">
+          {route.module === 'dashboard' ? <span aria-current="page">Overview</span> : activeModule ? <>
+            <a href={`#/${activeModule.id}/${activeModule.pages[0]?.id}`}>{activeModule.label}</a>
+            <span aria-hidden="true">/</span>
+            <span aria-current="page">{activePage?.title ?? '—'}</span>
+            {route.record && <><span aria-hidden="true">/</span><span>#{route.record}</span></>}
+          </> : <span>Page</span>}
+        </nav>
+        <PageSearch modules={visibleModules} />
+        <span className="topCompany" title="Current company">{companyName || `Company #${session.companyId}`}</span>
+      </div>
+      {activeModule && <nav className="tabs subNav" aria-label={`${activeModule.label} pages`}>{activeModule.pages.map(p => <a key={p.id} aria-current={route.page === p.id ? 'page' : undefined} className={route.page === p.id ? 'active' : ''} href={`#/${activeModule.id}/${p.id}`}>{p.title}</a>)}</nav>}
       {route.module === 'dashboard' && <Dashboard session={session} />}
       {route.module === 'admin' && route.page === 'add-company' && <AddCompanyForm />}
       {route.module === 'search' && <SearchResults query={safeDecode(route.page)} />}
-      {activeModule && activePage && <EntityPage key={`${activeModule.id}/${activePage.id}`} page={activePage} record={route.record} moduleLabel={activeModule.label} />}
-      {activeModule && !activePage && <header><div><p className="eyebrow">{activeModule.label.toUpperCase()}</p><h1>{activeModule.label}</h1></div></header>}
-      {activeModule && <nav className="tabs tabsFooter">{activeModule.pages.map(p => <a key={p.id} className={route.page === p.id ? 'active' : ''} href={`#/${activeModule.id}/${p.id}`}>{p.title}</a>)}</nav>}
-      {!activeModule && route.module !== 'dashboard' && <p className="muted">Unknown module. <a href="#/dashboard">Go to overview →</a></p>}
+      {activeModule && activePage && <EntityPage key={`${activeModule.id}/${activePage.id}/${session.companyId}`} page={activePage} record={route.record} moduleLabel={activeModule.label} initialTab={route.query.tab} />}
+      {activeModule && !activePage && route.page && <section className="panel"><h2>Page not found</h2><p className="muted">“{route.page}” does not exist in {activeModule.label}. <a href={`#/${activeModule.id}/${activeModule.pages[0]?.id}`}>Open {activeModule.pages[0]?.title} →</a></p></section>}
+      {activeModule && !route.page && <section className="panel"><h2>{activeModule.label}</h2><p className="muted">Choose a page above.</p></section>}
+      {!activeModule && route.module !== 'dashboard' && route.module !== 'search' && <section className="panel"><h2>Page not found</h2><p className="muted">Unknown module “{route.module}”. <a href="#/dashboard">Go to overview →</a></p></section>}
     </main>
   </div>);
 }

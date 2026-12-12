@@ -1,6 +1,21 @@
 
 # Changelog
 
+## Unreleased — UI revamp iteration 2 (router v2, shell, detail drawer)
+Screenshots: `docs/audit/ui-revamp-screens/iter2/`.
+
+### Added
+- **Topbar**: breadcrumb (Module / Page / #record), current company name pill, and a "Find a page" combobox that searches all ~99 registry pages by title (Enter jumps to the first hit). Module pages also get a top segmented sub-nav; the duplicate footer tab strip is gone.
+- **Record detail drawer**: selecting a row (or a `#/module/page/<id>` deep link) now shows the record's fields with humanised labels plus a shortcut to its actions, instead of silently hiding the id in the Action form. Legacy record links keep working.
+- **GET-action result panel**: report/comparison/payslip/profitability GET actions render their payload as a table instead of a JSON toast.
+- **Hash query routing**: `#/finance/invoices?tab=create|actions|view` deep-links tabs; module roots (`#/finance`) redirect to the first page; unknown pages/modules render a real "Page not found" panel. Switching company now keeps the current page (data reloads in place).
+
+### Fixed
+- React hooks-order crash (blank app after sign-in) from the module-redirect effect sitting below conditional returns — caught by live screenshot QA, covered by the Playwright suite.
+
+### Tests
+Playwright suite green against the live Docker stack (PDF test now drives the row-selection → Actions tab flow); screenshots in `docs/audit/ui-revamp-screens/iter2/`.
+
 ## Unreleased — UI revamp iteration 1 (P0 fixes + design tokens)
 Roadmap: `docs/audit/UI_REVAMP_ROADMAP_2026-12-12.md`. Screenshots:
 `docs/audit/ui-revamp-screens/iter1/`.

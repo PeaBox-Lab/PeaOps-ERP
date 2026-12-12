@@ -1,0 +1,5 @@
+module root redirect -> https://localhost/#/finance/accounts
+detail drawer visible: true
+tab=create form visible: true
+page search navigated -> https://localhost/#/finance/trial-balance
+404 panel visible: true

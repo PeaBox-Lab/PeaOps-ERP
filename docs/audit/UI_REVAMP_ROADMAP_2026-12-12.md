@@ -48,7 +48,12 @@ with selected row, blank-by-default invoice form, mobile drawer). Playwright
   party not auto-selected; add `aria-label`s to line inputs/remove buttons.
 - Docker runtime-lock build failure investigated (see QA notes).
 
-### Iteration 2 — Router v2 + shell
+### Iteration 2 — Router v2 + shell ✅ done 2026-12-12
+Evidence: `docs/audit/ui-revamp-screens/iter2/` (module-root redirect, detail
+drawer, `?tab=create` deep link, page-search, 404). Hooks-order crash on
+sign-in found by screenshot QA and fixed. Company switch preserves route.
+
+### Iteration 2 detail
 - Hash query support (`?tab=&q=&from=&to=&action=`) with legacy URLs unchanged;
   module roots redirect to first page; real 404; `document.title` per page;
   breadcrumb `Finance / Invoices`; top segmented sub-nav replaces footer strip.

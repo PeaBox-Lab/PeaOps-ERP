@@ -180,7 +180,14 @@
 ./docs/audit/ui-revamp-screens/iter1/06-mobile-dashboard.png
 ./docs/audit/ui-revamp-screens/iter1/07-mobile-drawer.png
 ./docs/audit/ui-revamp-screens/iter1/qa-notes.txt
+./docs/audit/ui-revamp-screens/iter2/01-module-root-redirect.png
+./docs/audit/ui-revamp-screens/iter2/02-invoice-detail-drawer.png
+./docs/audit/ui-revamp-screens/iter2/03-page-search.png
+./docs/audit/ui-revamp-screens/iter2/04-payslips.png
+./docs/audit/ui-revamp-screens/iter2/05-not-found.png
+./docs/audit/ui-revamp-screens/iter2/qa-notes.txt
 ./docs/audit/ui-revamp-screens/screenshot-iter1.mjs
+./docs/audit/ui-revamp-screens/screenshot-iter2.mjs
 ./docs/audit/UI_REVAMP_ROADMAP_2026-12-12.md
 ./docs/audit/USABILITY_AUDIT.md
 ./docs/FEATURE_CATALOG.md
