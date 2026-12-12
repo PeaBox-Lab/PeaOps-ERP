@@ -139,3 +139,6 @@ td{font-variant-numeric:tabular-nums}
 .heroGrid .metric{color:var(--ink)}
 .metricLink{text-decoration:none;color:var(--ink)}
 .metricLink:hover{border-color:var(--brand)}
+.alertStrip{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0 0}
+.alertStrip a{background:#fdeccf;color:#8a5a16;border:1px solid #eac98a;border-radius:999px;padding:7px 14px;font-size:13px;font-weight:700;text-decoration:none}
+.alertOk{background:var(--brand-soft);color:var(--ink-2);border-radius:999px;padding:7px 14px;font-size:13px;font-weight:600}

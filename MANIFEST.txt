@@ -203,11 +203,17 @@
 ./docs/audit/ui-revamp-screens/iter5/03-milestones.png
 ./docs/audit/ui-revamp-screens/iter5/04-invoice-actions.png
 ./docs/audit/ui-revamp-screens/iter5/qa-notes.txt
+./docs/audit/ui-revamp-screens/iter6/01-dashboard-alerts.png
+./docs/audit/ui-revamp-screens/iter6/02-invoices-money.png
+./docs/audit/ui-revamp-screens/iter6/03-project-tasks.png
+./docs/audit/ui-revamp-screens/iter6/04-deliveries-eway.png
+./docs/audit/ui-revamp-screens/iter6/qa-notes.txt
 ./docs/audit/ui-revamp-screens/screenshot-iter1.mjs
 ./docs/audit/ui-revamp-screens/screenshot-iter2.mjs
 ./docs/audit/ui-revamp-screens/screenshot-iter3.mjs
 ./docs/audit/ui-revamp-screens/screenshot-iter4.mjs
 ./docs/audit/ui-revamp-screens/screenshot-iter5.mjs
+./docs/audit/ui-revamp-screens/screenshot-iter6.mjs
 ./docs/audit/UI_REVAMP_ROADMAP_2026-12-12.md
 ./docs/audit/USABILITY_AUDIT.md
 ./docs/FEATURE_CATALOG.md

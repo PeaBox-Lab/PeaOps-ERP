@@ -1,0 +1,4 @@
+alert strip visible: true
+money formatted (₹ in table): true
+List tasks action: true
+e-way status action on deliveries: true

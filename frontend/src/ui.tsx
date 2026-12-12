@@ -1,4 +1,13 @@
 import React from 'react';
+import { money } from './api';
+
+/** Money-ish columns render as currency; booleans as Yes/No; everything else short(). */
+export const fmtCell = (k: string, v: unknown): string => {
+  if (typeof v === 'boolean') return v ? 'Yes' : 'No';
+  const n = typeof v === 'number' ? v : typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim()) ? Number(v) : NaN;
+  if (!Number.isNaN(n) && /amount|price|total|balance|budget|cost|value/i.test(k)) return money(n);
+  return short(v);
+};
 
 export const short = (v: unknown): string => {
   if (v === null || v === undefined) return '';
@@ -61,7 +70,7 @@ export function DataTable({ rows, loading, empty = 'No rows', onRowClick, select
       </div>
       <table className="table">
         <thead><tr>{keys.map(k => <th key={k} scope="col" aria-sort={sortKey === k ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}><button className="thSort" onClick={() => { if (sortKey === k) setSortDir(d => d === 'asc' ? 'desc' : 'asc'); else { setSortKey(k); setSortDir('asc'); } }}>{humanKey(k)}{sortKey === k ? sortDir === 'asc' ? ' ▲' : ' ▼' : ' ↕'}</button></th>)}</tr></thead>
-        <tbody>{shown.map((r, i) => { const sel = selectedId !== undefined && r.id !== undefined && String(r.id) === selectedId; return <tr key={i} className={`${onRowClick ? 'clickable' : ''}${sel ? ' selectedRow' : ''}`} aria-selected={sel || undefined} tabIndex={onRowClick ? 0 : undefined} onClick={() => onRowClick?.(r)} onKeyDown={e => { if (onRowClick && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onRowClick(r); } }}>{keys.map(k => <td key={k}>{/status|outcome/i.test(k) ? <Pill v={r[k]} /> : short(r[k])}</td>)}</tr>; })}</tbody>
+        <tbody>{shown.map((r, i) => { const sel = selectedId !== undefined && r.id !== undefined && String(r.id) === selectedId; return <tr key={i} className={`${onRowClick ? 'clickable' : ''}${sel ? ' selectedRow' : ''}`} aria-selected={sel || undefined} tabIndex={onRowClick ? 0 : undefined} onClick={() => onRowClick?.(r)} onKeyDown={e => { if (onRowClick && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onRowClick(r); } }}>{keys.map(k => <td key={k}>{/status|outcome/i.test(k) ? <Pill v={r[k]} /> : fmtCell(k, r[k])}</td>)}</tr>; })}</tbody>
       </table>
     </div>
   );

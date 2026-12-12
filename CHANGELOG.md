@@ -1,6 +1,18 @@
 
 # Changelog
 
+## Unreleased — UI revamp iteration 6 (residuals: tasks, e-way status, alerts, money formatting)
+Screenshots: `docs/audit/ui-revamp-screens/iter6/`.
+
+### Added
+- **Project tasks page** gained a List tasks action (selected project → result panel of its real tasks).
+- **Sales deliveries** gained a View e-way bill status action.
+- **Dashboard alerts strip**: pending-approval and reorder-alert counts (each degrades independently if its feed fails), linking to the respective pages.
+- **DataTable formatting**: money-ish columns (amount/price/total/balance/budget/cost/value) render as ₹ amounts; booleans render Yes/No.
+
+### Tests
+Playwright 11/11 live; `tsc` clean; Iter-6 screenshot QA green (alert strip, ₹ formatting, both new actions).
+
 ## Unreleased — UI revamp iteration 5 (admin/residual homes)
 Screenshots: `docs/audit/ui-revamp-screens/iter5/`.
 

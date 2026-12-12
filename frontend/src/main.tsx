@@ -658,7 +658,7 @@ const M: ModuleCfg[] = [
       { key: 'assigned_to', label: 'Assigned to', def: 'admin' },
       { key: 'due_date', label: 'Due date (optional)', type: 'date' },
       { key: 'estimated_hours', label: 'Estimated hours', type: 'number', def: '16', step: 'any' },
-    ] }, note: 'Choose a project from the list above, then add a task.' },
+    ] }, actions: [{ label: 'List tasks', method: 'GET', permission: 'data:view', path: id => `/projects/${id}/tasks` }], note: 'Select a project row, then List tasks shows its tasks below; or add a task from the form.' },
     { id: 'milestones', title: 'Milestones', getPath: '/projects', post: { label: 'Add milestone', path: (v: Record<string, string>) => `/projects/${v.project_id || '1'}/milestones`, body: '{}' }, spec: { title: 'New milestone', fields: [
       { key: 'project_id', label: 'Project', type: 'select', required: true, asNumber: true, optionsFrom: PROJECT_SRC },
       { key: 'name', label: 'Milestone', required: true, placeholder: 'Phase 1 sign-off' },
@@ -1119,7 +1119,7 @@ function buildModules(): ModuleCfg[] {
   for (const m of SRC) {
     if (m.id === 'finance') out.push(financeModule);
     else if (m.id === 'finance-core' || m.id === 'finance-ops') continue;
-    else if (m.id === 'sales') out.push({ ...m, pages: [...m.pages, { id: 'deliveries', title: 'Sales deliveries', getPath: '/sales-deliveries', empty: 'No sales deliveries yet.' }] });
+    else if (m.id === 'sales') out.push({ ...m, pages: [...m.pages, { id: 'deliveries', title: 'Sales deliveries', getPath: '/sales-deliveries', empty: 'No sales deliveries yet.', actions: [{ label: 'View e-way bill status', method: 'GET', permission: 'finance:invoice', path: id => `/gst/sales-deliveries/${id}/ewaybill` }] }] });
     else if (m.id === 'procurement') out.push({ ...m, pages: [...m.pages, { id: 'goods-receipts', title: 'Goods receipts', getPath: '/goods-receipts', empty: 'No goods receipts yet.' }] });
     else if (m.id === 'reports') out.push({ ...m, pages: [...m.pages, { id: 'report-runs', title: 'Report runs', getPath: '/reports/runs', empty: 'No report runs yet — run a report or schedule one.' }] });
     else out.push(m);
@@ -1160,14 +1160,23 @@ function Dashboard({ session }: { session: Session }) {
   const [sales, setSales] = useState<Array<{ customer: string; invoice_count: number; sales: string; outstanding: string }> | null>(null);
   const [ready, setReady] = useState<Record<string, string> | null>(null);
   const [errs, setErrs] = useState('');
+  const [alerts, setAlerts] = useState<{ approvals: number | null; reorder: number | null }>({ approvals: null, reorder: null });
   useEffect(() => {
-    setKpi(null); setSales(null); setErrs('');
+    setKpi(null); setSales(null); setErrs(''); setAlerts({ approvals: null, reorder: null });
+    let cancelled = false;
     (async () => {
       try {
         const [k, sp, r] = await Promise.all([api<Record<string, string>>(`/reports/kpis?company_id=${CID()}`), api<Array<{ customer: string; invoice_count: number; sales: string; outstanding: string }>>(`/reports/sales-performance?company_id=${CID()}`), api<Record<string, string>>('/health/ready', {}, false)]);
+        if (cancelled) return;
         setKpi(k); setSales(sp); setReady(r);
-      } catch (e) { setErrs(e instanceof Error ? e.message : 'Failed to load dashboard'); }
+      } catch (e) { if (!cancelled) setErrs(e instanceof Error ? e.message : 'Failed to load dashboard'); }
     })();
+    // Alerts degrade independently: a failing feed just hides its chip.
+    api<Array<Record<string, unknown>>>(`/approvals?company_id=${CID()}`)
+      .then(rows => { if (!cancelled && Array.isArray(rows)) setAlerts(a => ({ ...a, approvals: rows.filter(r => /pending/i.test(String(r.status ?? ''))).length })); }).catch(() => {});
+    api<Array<Record<string, unknown>>>(`/inventory/reorder-alerts?company_id=${CID()}`)
+      .then(rows => { if (!cancelled && Array.isArray(rows)) setAlerts(a => ({ ...a, reorder: rows.length })); }).catch(() => {});
+    return () => { cancelled = true; };
   }, [session.companyId]);
   const n = (v?: string) => Number(v ?? 0);
   const tiles = [
@@ -1188,6 +1197,14 @@ function Dashboard({ session }: { session: Session }) {
   return (<>
     <header><div><p className="eyebrow">PEAOPS / COMMAND CENTER</p><h1>{greeting()}, {session.username}</h1><p>Live numbers from the local API.</p></div></header>
     {errs && <ErrorNote e={errs} />}
+    {(alerts.approvals !== null || alerts.reorder !== null) && (
+      <div className="alertStrip" role="status">
+        {alerts.approvals !== null && alerts.approvals > 0 && <a href="#/admin/approvals">⏳ {alerts.approvals} approval{alerts.approvals === 1 ? '' : 's'} pending</a>}
+        {alerts.approvals === 0 && <span className="alertOk">✓ No pending approvals</span>}
+        {alerts.reorder !== null && alerts.reorder > 0 && <a href="#/inventory/reorder">⚠ {alerts.reorder} reorder alert{alerts.reorder === 1 ? '' : 's'}</a>}
+        {alerts.reorder === 0 && <span className="alertOk">✓ Stock levels healthy</span>}
+      </div>
+    )}
     <section className="heroGrid">{tiles.map(t => t.href
       ? <a key={t.label} href={t.href} className={`metric metricLink ${t.tone}`}><span>{t.label}</span><strong>{t.value}</strong><small>{t.detail}</small></a>
       : <div key={t.label} className={`metric ${t.tone}`}><span>{t.label}</span><strong>{t.value}</strong><small>{t.detail}</small></div>)}</section>

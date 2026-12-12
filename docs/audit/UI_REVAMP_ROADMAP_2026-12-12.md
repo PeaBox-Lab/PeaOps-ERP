@@ -115,6 +115,9 @@ below under "Residual".
   compose validation, repository check. CHANGELOG/README/roadmap updated.
 
 ## Residual (not yet built — honest list)
+- Iteration 6 (2026-12-13) closed: project-tasks listing, e-way status view,
+  dashboard alerts strip, DataTable money/boolean formatting. Evidence:
+  `docs/audit/ui-revamp-screens/iter6/`, Playwright 11/11.
 - Iteration 5 (2026-12-13) closed: own-account MFA + reset (per-page
   `readPermission`), assign-role, bulk-import page (JSON+raw bodies), DSR
   page, Milestones page, ticket comments read, IRN status + e-invoice XML.
