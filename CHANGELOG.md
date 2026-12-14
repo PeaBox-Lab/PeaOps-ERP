@@ -10,6 +10,9 @@
 ### Verification
 `ruff check backend` clean, `npm run lint` clean, `tsc`/build clean, backend **263 passed + 1 skipped**, Playwright **11/11**, `repository_check` OK, MANIFEST regenerated.
 
+### Follow-up (same day): bugbear enabled
+- Added the `B` rules. `B008` is configured (not ignored): FastAPI's parameter functions and the project's `require_permission` factory are declared immutable calls. All **66 `B904`** raise-without-from sites now chain their exception (`from exc`, binding `except … as exc` where needed) via a reviewed AST-assisted fix; the `B905` zip site documents its intentional unequal lengths with `strict=False`.
+
 ## Unreleased — Dependency security fixes (from full verification pass)
 ### Fixed
 - **Vulnerable locked dependencies**: `cryptography` 46.0.7 → **50.0.2** (PYSEC-2026-3552/3553/3554, GHSA-537c-gmf6-5ccf) and `pytest` 8.4.2 → **9.2.0** (PYSEC-2026-1845). Pins raised (`cryptography>=50,<51`, `pytest>=9,<10`), both hashed lockfiles regenerated (with the uvloop re-patch), fresh-venv `--require-hashes` installs verified, `pip-audit` now reports **no known vulnerabilities**.

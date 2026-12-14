@@ -13,10 +13,29 @@ target-version = "py312"
 line-length = 120
 
 [lint]
-select = ["E4", "E7", "E9", "F", "UP", "SIM", "C4", "PIE"]
+select = ["E4", "E7", "E9", "F", "B", "UP", "SIM", "C4", "PIE"]
 ignore = [
     "E701", # multiple statements on one line (colon) -- see header
     "E702", # multiple statements on one line (semicolon) -- see header
+]
+
+[lint.flake8-bugbear]
+# FastAPI's parameter functions are declarative markers evaluated by the
+# framework, not mutable default arguments (B008 false positive): declare
+# them immutable rather than ignoring the rule.
+extend-immutable-calls = [
+    "fastapi.Depends",
+    "fastapi.Query",
+    "fastapi.Path",
+    "fastapi.Body",
+    "fastapi.Header",
+    "fastapi.Cookie",
+    "fastapi.Form",
+    "fastapi.File",
+    "fastapi.Security",
+    # The project's own dependency factory (returns a FastAPI dependency
+    # callable; stateless and evaluated at import time by design).
+    "app.security.service.require_permission",
 ]
 
 [lint.per-file-ignores]

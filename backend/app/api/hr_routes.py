@@ -41,9 +41,9 @@ class EntityPatch(BaseModel):
 def _commit(db: Session):
     try:
         db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(409, "Record already exists for this company")
+        raise HTTPException(409, "Record already exists for this company") from exc
 
 
 def _employee_for_company(db: Session, company_id: int, employee_id: int | None):
@@ -359,7 +359,7 @@ def approve_leave(request_id: int, data: LeaveDecision, db: Session = Depends(ge
         try:
             days = leave_days(obj.from_date, obj.to_date)
         except ValueError as exc:
-            raise HTTPException(400, str(exc))
+            raise HTTPException(400, str(exc)) from exc
         balance = db.scalar(select(LeaveBalance).where(LeaveBalance.company_id == obj.company_id,
                                                        LeaveBalance.employee_id == obj.employee_id,
                                                        LeaveBalance.leave_type == obj.leave_type,

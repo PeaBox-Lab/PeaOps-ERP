@@ -11,8 +11,8 @@ def require_company_access(principal: dict, company_id: int, message: str = "Cro
     """Only platform super admins may cross companies; company admins stay tenant-bound."""
     try:
         company_id = int(company_id)
-    except (TypeError, ValueError):
-        raise HTTPException(400, "Invalid company identifier")
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, "Invalid company identifier") from exc
     if is_wildcard(principal):
         return company_id
     if principal_company_id(principal) != company_id:

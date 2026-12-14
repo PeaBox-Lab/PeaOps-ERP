@@ -82,7 +82,7 @@ def require_approved_action(db: Session, approval_id: int | None, company_id: in
     try:
         require_approved_record(approval, company_id, entity_type, str(entity_id), action)
     except (ValueError, PermissionError) as exc:
-        raise HTTPException(409, str(exc))
+        raise HTTPException(409, str(exc)) from exc
     return approval
 
 def invoice_view(obj: Invoice):
@@ -147,7 +147,7 @@ def create_journal(data: JournalCreate, db: Session = Depends(get_db), principal
             raise HTTPException(400, "Each line must contain a non-negative debit OR credit")
         obj.lines.append(JournalLine(**line.model_dump()))
     try: obj.assert_balanced()
-    except ValueError as exc: raise HTTPException(400, str(exc))
+    except ValueError as exc: raise HTTPException(400, str(exc)) from exc
     db.add(obj); db.commit(); db.refresh(obj)
     return {"id": obj.id, "reference": obj.reference, "status": obj.status}
 @router.post("/journal-entries/{entry_id}/post")
@@ -158,7 +158,7 @@ def post_journal(entry_id: int, approval_id: int = Query(..., ge=1), db: Session
     require_open_period(db, obj.company_id, obj.posting_date)
     require_approved_action(db, approval_id, obj.company_id, "journal_entry", obj.id, "journal_post")
     try: obj.post()
-    except ValueError as exc: raise HTTPException(409, str(exc))
+    except ValueError as exc: raise HTTPException(409, str(exc)) from exc
     audit(db, "post", "journal_entry", obj.id, obj.reference, actor=str(principal["sub"])); db.commit()
     return {"id": obj.id, "status": obj.status, "posted_at": obj.posted_at}
 @router.get("/trial-balance")
@@ -188,7 +188,7 @@ def create_fiscal_period(data: FiscalPeriodCreate, db: Session = Depends(get_db)
     require_company_access(principal, data.company_id)
     obj = FiscalPeriod(**data.model_dump())
     try: obj.validate_dates()
-    except ValueError as exc: raise HTTPException(400, str(exc))
+    except ValueError as exc: raise HTTPException(400, str(exc)) from exc
     db.add(obj); db.commit(); db.refresh(obj)
     return {"id": obj.id, "code": obj.code, "name": obj.name, "status": obj.status}
 @router.get("/fiscal-periods")
@@ -287,7 +287,7 @@ def create_invoice(data: InvoiceCreate, db: Session = Depends(get_db), principal
                   currency=data.currency, exchange_rate=data.exchange_rate, description=data.description)
     obj.lines = [InvoiceLine(**line.model_dump()) for line in data.lines]
     try: obj.recalculate()
-    except ValueError as exc: raise HTTPException(400, str(exc))
+    except ValueError as exc: raise HTTPException(400, str(exc)) from exc
     db.add(obj); db.flush(); audit(db, "create", f"{data.invoice_type}_invoice", obj.id, obj.number, actor=str(principal["sub"]), company_id=data.company_id)
     db.commit(); db.refresh(obj)
     return invoice_view(obj)
@@ -298,7 +298,7 @@ def post_invoice(invoice_id: int, db: Session = Depends(get_db), principal=Depen
     require_company_access(principal, obj.company_id)
     require_open_period(db, obj.company_id, obj.invoice_date)
     try: obj.post()
-    except ValueError as exc: raise HTTPException(409, str(exc))
+    except ValueError as exc: raise HTTPException(409, str(exc)) from exc
     # Atomic GL posting (Phase 2B): the journal posts in the same transaction;
     # a missing posting profile fails the whole post with 409 and the status
     # change is rolled back, instead of diverging subledger vs GL.
@@ -394,7 +394,7 @@ def allocate_payment(payment_id: int, data: AllocationCreate, db: Session = Depe
     expected_invoice = "ar" if payment.payment_type == "receipt" else "ap"
     if invoice.invoice_type != expected_invoice: raise HTTPException(409, "Payment type does not match invoice type")
     try: payment.allocate(invoice, data.amount)
-    except ValueError as exc: raise HTTPException(409, str(exc))
+    except ValueError as exc: raise HTTPException(409, str(exc)) from exc
     audit(db, "allocate", "payment", payment.id, f"invoice={invoice.number}; amount={data.amount}", actor=str(principal["sub"]), company_id=payment.company_id)
     db.commit(); db.refresh(payment); db.refresh(invoice)
     return {"payment_id": payment.id, "invoice_id": invoice.id, "allocated": str(data.amount), "payment_unallocated": str(payment.unallocated_amount), "invoice_outstanding": str(invoice.outstanding), "invoice_status": invoice.status}
@@ -427,7 +427,7 @@ def create_price_list(data: PriceListCreate, db: Session = Depends(get_db), prin
     require_company_access(principal, data.company_id)
     from app.domain.sales_rules import validate_validity
     try: validate_validity(data.valid_from, data.valid_until)
-    except ValueError as exc: raise HTTPException(400, str(exc))
+    except ValueError as exc: raise HTTPException(400, str(exc)) from exc
     ensure_items(db, data.company_id, [x.item_id for x in data.lines])
     obj = PriceList(company_id=data.company_id, code=data.code, name=data.name, currency=data.currency,
                     valid_from=data.valid_from, valid_until=data.valid_until)
@@ -449,13 +449,13 @@ def create_sales_quote(data: SalesQuoteCreate, db: Session = Depends(get_db), pr
     ensure_customer(db, data.company_id, data.customer_id)
     ensure_items(db, data.company_id, [x.item_id for x in data.lines])
     try: validate_validity(data.quote_date, data.valid_until)
-    except ValueError as exc: raise HTTPException(400, str(exc))
+    except ValueError as exc: raise HTTPException(400, str(exc)) from exc
     number = data.number or next_number(db, data.company_id, "sales_quote")
     obj = SalesQuote(company_id=data.company_id, customer_id=data.customer_id, number=number,
                      quote_date=data.quote_date, valid_until=data.valid_until, currency=data.currency, notes=data.notes)
     obj.lines = [SalesQuoteLine(**x.model_dump()) for x in data.lines]
     try: obj.recalculate()
-    except ValueError as exc: raise HTTPException(400, str(exc))
+    except ValueError as exc: raise HTTPException(400, str(exc)) from exc
     db.add(obj); db.flush(); audit(db, "create", "sales_quote", obj.id, obj.number, actor=str(principal["sub"]), company_id=data.company_id)
     db.commit(); db.refresh(obj); return sales_view(obj)
 @router.post("/sales-quotes/{quote_id}/send")
@@ -464,7 +464,7 @@ def send_sales_quote(quote_id: int, db: Session = Depends(get_db), principal=Dep
     if not obj: raise HTTPException(404, "Sales quotation not found")
     require_company_access(principal, obj.company_id)
     try: obj.send()
-    except ValueError as exc: raise HTTPException(409, str(exc))
+    except ValueError as exc: raise HTTPException(409, str(exc)) from exc
     audit(db, "send", "sales_quote", obj.id, obj.number, actor=str(principal["sub"])); db.commit(); return sales_view(obj)
 @router.post("/sales-quotes/{quote_id}/cancel")
 def cancel_sales_quote(quote_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("sales:write"))):
@@ -486,13 +486,13 @@ def create_sales_order(data: SalesOrderCreate, db: Session = Depends(get_db), pr
     ensure_customer(db, data.company_id, data.customer_id)
     ensure_items(db, data.company_id, [x.item_id for x in data.lines])
     try: validate_delivery_promise(data.order_date, data.promised_date)
-    except ValueError as exc: raise HTTPException(400, str(exc))
+    except ValueError as exc: raise HTTPException(400, str(exc)) from exc
     number = data.number or next_number(db, data.company_id, "sales_order")
     obj = SalesOrder(company_id=data.company_id, customer_id=data.customer_id, number=number,
                      order_date=data.order_date, promised_date=data.promised_date, currency=data.currency)
     obj.lines = [SalesOrderLine(**x.model_dump()) for x in data.lines]
     try: obj.recalculate()
-    except ValueError as exc: raise HTTPException(400, str(exc))
+    except ValueError as exc: raise HTTPException(400, str(exc)) from exc
     db.add(obj); db.flush(); audit(db, "create", "sales_order", obj.id, obj.number, actor=str(principal["sub"]), company_id=data.company_id)
     db.commit(); db.refresh(obj); return sales_view(obj)
 @router.post("/sales-quotes/{quote_id}/convert")
@@ -503,7 +503,7 @@ def convert_quote(quote_id: int, data: QuoteConversion, db: Session = Depends(ge
     require_company_access(principal, quote.company_id)
     if quote.status not in {"sent", "accepted"}: raise HTTPException(409, "Only sent or accepted quotations may be converted")
     try: validate_delivery_promise(data.order_date, data.promised_date)
-    except ValueError as exc: raise HTTPException(400, str(exc))
+    except ValueError as exc: raise HTTPException(400, str(exc)) from exc
     number = data.order_number or next_number(db, quote.company_id, "sales_order")
     order = SalesOrder(company_id=quote.company_id, customer_id=quote.customer_id, quote_id=quote.id,
                        number=number, order_date=data.order_date, promised_date=data.promised_date, currency=quote.currency)
@@ -528,8 +528,8 @@ def confirm_sales_order(order_id: int, data: OrderConfirmation, db: Session = De
         SalesOrder.status == "confirmed", SalesOrder.id != order.id)) or Decimal("0")
     try: exposure = check_credit_limit(customer.credit_limit, receivables, pending, order.total_amount)
     except ValueError as exc:
-        if not data.override_credit: raise HTTPException(409, str(exc))
-        if not data.override_reason.strip(): raise HTTPException(400, "Credit override reason is required")
+        if not data.override_credit: raise HTTPException(409, str(exc)) from exc
+        if not data.override_reason.strip(): raise HTTPException(400, "Credit override reason is required") from exc
         require_approved_action(db, data.approval_id, order.company_id, "sales_order", order.id, "credit_override")
         exposure = Decimal(receivables) + Decimal(pending) + Decimal(order.total_amount)
         audit(db, "credit_override", "sales_order", order.id, data.override_reason, actor=str(principal["sub"]), company_id=order.company_id)
@@ -586,7 +586,7 @@ def create_purchase_request(data: PurchaseRequestCreate, db: Session = Depends(g
     from app.domain.procurement_rules import validate_required_date
     ensure_items(db, data.company_id, [x.item_id for x in data.lines])
     try: validate_required_date(data.request_date, data.required_date)
-    except ValueError as exc: raise HTTPException(400, str(exc))
+    except ValueError as exc: raise HTTPException(400, str(exc)) from exc
     number = data.number or next_number(db, data.company_id, "purchase_request")
     obj = PurchaseRequest(company_id=data.company_id, number=number, request_date=data.request_date,
                           required_date=data.required_date, requester=data.requester,
@@ -603,7 +603,7 @@ def submit_purchase_request(request_id: int, db: Session = Depends(get_db), prin
     if not obj: raise HTTPException(404, "Purchase request not found")
     require_company_access(principal, obj.company_id)
     try: obj.submit()
-    except ValueError as exc: raise HTTPException(409, str(exc))
+    except ValueError as exc: raise HTTPException(409, str(exc)) from exc
     audit(db, "submit", "purchase_request", obj.id, obj.number, actor=str(principal["sub"])); db.commit()
     return {"id": obj.id, "number": obj.number, "status": obj.status}
 
@@ -633,7 +633,7 @@ def create_rfq(data: RFQCreate, db: Session = Depends(get_db), principal=Depends
         req = db.get(PurchaseRequest, data.purchase_request_id)
         if not req or req.company_id != data.company_id: raise HTTPException(404, "Purchase request not found for company")
     try: validate_quote_window(data.rfq_date, data.response_due)
-    except ValueError as exc: raise HTTPException(400, str(exc))
+    except ValueError as exc: raise HTTPException(400, str(exc)) from exc
     number = data.number or next_number(db, data.company_id, "rfq")
     obj = RequestForQuote(company_id=data.company_id, purchase_request_id=data.purchase_request_id,
                           number=number, rfq_date=data.rfq_date, response_due=data.response_due,
@@ -650,7 +650,7 @@ def issue_rfq(rfq_id: int, db: Session = Depends(get_db), principal=Depends(requ
     if not obj: raise HTTPException(404, "RFQ not found")
     require_company_access(principal, obj.company_id)
     try: obj.issue()
-    except ValueError as exc: raise HTTPException(409, str(exc))
+    except ValueError as exc: raise HTTPException(409, str(exc)) from exc
     audit(db, "issue", "rfq", obj.id, obj.number, actor=str(principal["sub"])); db.commit()
     return {"id": obj.id, "number": obj.number, "status": obj.status}
 
@@ -694,13 +694,13 @@ def create_supplier_quote(data: SupplierQuoteCreate, db: Session = Depends(get_d
     try:
         validate_validity(data.quote_date, data.valid_until)
         validate_delivery_promise(data.quote_date, data.promised_date)
-    except ValueError as exc: raise HTTPException(400, str(exc))
+    except ValueError as exc: raise HTTPException(400, str(exc)) from exc
     obj = SupplierQuote(company_id=data.company_id, rfq_id=data.rfq_id, supplier_id=data.supplier_id,
                         number=data.number, quote_date=data.quote_date, valid_until=data.valid_until,
                         promised_date=data.promised_date, currency=data.currency)
     obj.lines = [SupplierQuoteLine(**x.model_dump()) for x in data.lines]
     try: obj.recalculate()
-    except ValueError as exc: raise HTTPException(400, str(exc))
+    except ValueError as exc: raise HTTPException(400, str(exc)) from exc
     db.add(obj); db.flush(); audit(db, "receive", "supplier_quote", obj.id, obj.number, actor=str(principal["sub"]), company_id=data.company_id)
     db.commit(); db.refresh(obj); return procurement_view(obj) | {"supplier_id": obj.supplier_id, "rfq_id": obj.rfq_id}
 
@@ -711,7 +711,7 @@ def compare_supplier_quotes(rfq_id: int, db: Session = Depends(get_db), principa
     rfq = entity_for_company(db, RequestForQuote, rfq_id, principal, "RFQ")
     quotes = db.scalars(select(SupplierQuote).where(SupplierQuote.company_id == rfq.company_id, SupplierQuote.rfq_id == rfq_id, SupplierQuote.status == "received")).all()
     try: best_id, _, _ = choose_best_quote([(x.id, x.total_amount, x.promised_date) for x in quotes])
-    except ValueError as exc: raise HTTPException(409, str(exc))
+    except ValueError as exc: raise HTTPException(409, str(exc)) from exc
     return {"rfq_id": rfq_id, "recommended_quote_id": best_id, "basis": "lowest total, then earliest promise",
             "quotes": [{"id": x.id, "number": x.number, "supplier_id": x.supplier_id,
                         "promised_date": x.promised_date, "total_amount": str(x.total_amount),
@@ -725,13 +725,13 @@ def create_purchase_order(data: PurchaseOrderCreate, db: Session = Depends(get_d
     ensure_supplier(db, data.company_id, data.supplier_id)
     ensure_items(db, data.company_id, [x.item_id for x in data.lines])
     try: validate_delivery_promise(data.order_date, data.promised_date)
-    except ValueError as exc: raise HTTPException(400, str(exc))
+    except ValueError as exc: raise HTTPException(400, str(exc)) from exc
     number = data.number or next_number(db, data.company_id, "purchase_order")
     obj = PurchaseOrder(company_id=data.company_id, supplier_id=data.supplier_id, number=number,
                         order_date=data.order_date, promised_date=data.promised_date, currency=data.currency)
     obj.lines = [PurchaseOrderLine(**x.model_dump()) for x in data.lines]
     try: obj.recalculate()
-    except ValueError as exc: raise HTTPException(400, str(exc))
+    except ValueError as exc: raise HTTPException(400, str(exc)) from exc
     db.add(obj); db.flush(); audit(db, "create", "purchase_order", obj.id, obj.number, actor=str(principal["sub"]), company_id=data.company_id)
     db.commit(); db.refresh(obj); return procurement_view(obj)
 
@@ -745,7 +745,7 @@ def convert_supplier_quote(quote_id: int, data: SupplierQuoteConversion, db: Ses
     if quote.status != "received": raise HTTPException(409, "Only received supplier quotations may be converted")
     promised = data.promised_date or quote.promised_date
     try: validate_delivery_promise(data.order_date, promised)
-    except ValueError as exc: raise HTTPException(400, str(exc))
+    except ValueError as exc: raise HTTPException(400, str(exc)) from exc
     number = data.order_number or next_number(db, quote.company_id, "purchase_order")
     order = PurchaseOrder(company_id=quote.company_id, supplier_id=quote.supplier_id, supplier_quote_id=quote.id,
                           number=number, order_date=data.order_date, promised_date=promised, currency=quote.currency)
@@ -763,7 +763,7 @@ def confirm_purchase_order(order_id: int, db: Session = Depends(get_db), princip
     if not obj: raise HTTPException(404, "Purchase order not found")
     require_company_access(principal, obj.company_id)
     try: obj.confirm()
-    except ValueError as exc: raise HTTPException(409, str(exc))
+    except ValueError as exc: raise HTTPException(409, str(exc)) from exc
     audit(db, "confirm", "purchase_order", obj.id, obj.number, actor=str(principal["sub"])); db.commit(); return procurement_view(obj)
 
 
@@ -809,7 +809,7 @@ def create_goods_receipt(order_id: int, data: GoodsReceiptCreate, db: Session = 
             ensure_inventory_entities(db, order.company_id, line.item_id, warehouse_id)
             line.received_quantity, _, _ = apply_receipt(line.quantity, line.received_quantity, incoming.quantity)
             receipt_lines.append(GoodsReceiptLine(purchase_order_line_id=line.id, item_id=line.item_id, quantity=incoming.quantity))
-    except ValueError as exc: raise HTTPException(409, str(exc))
+    except ValueError as exc: raise HTTPException(409, str(exc)) from exc
     all_received = all(Decimal(x.received_quantity) == Decimal(x.quantity) for x in order.lines)
     order.status = "received" if all_received else "partially_received"
     number = data.number or next_number(db, order.company_id, "goods_receipt")
@@ -977,7 +977,9 @@ def record_inventory_movement(db: Session, *, company_id: int, item_id: int, war
             if costing == "fifo":
                 layers = [(Decimal(lot.remaining_quantity), Decimal(lot.unit_cost)) for lot in lots]
                 consumed, movement_value = consume_fifo(layers, Decimal(quantity))
-                for lot, (taken, _cost) in zip(lots, consumed):
+                # consume_fifo returns only the layers it touched, so the
+                # consumed list is intentionally shorter than lots.
+                for lot, (taken, _cost) in zip(lots, consumed, strict=False):
                     lot.remaining_quantity = Decimal(lot.remaining_quantity) - taken
                 balance.inventory_value = fifo_value([(Decimal(lot.remaining_quantity), Decimal(lot.unit_cost)) for lot in lots])
                 balance.average_cost = ((Decimal(balance.inventory_value) / new_on_hand).quantize(Decimal("0.01"))
@@ -991,7 +993,7 @@ def record_inventory_movement(db: Session, *, company_id: int, item_id: int, war
                 if lot.remaining_quantity < 0: raise HTTPException(409, "Lot quantity would go negative")
         balance.on_hand_quantity = new_on_hand
     except ValueError as exc:
-        raise HTTPException(409, str(exc))
+        raise HTTPException(409, str(exc)) from exc
     movement = InventoryMovement(company_id=company_id, item_id=item_id, warehouse_id=warehouse_id,
                                  movement_type=movement_type, movement_date=movement_date, quantity=quantity,
                                  signed_quantity=signed_quantity(movement_type, quantity),
@@ -1254,7 +1256,7 @@ def post_stock_transfer(transfer_id: int, db: Session = Depends(get_db), princip
                     unit_cost=source.average_cost,movement_value=value,reference_type="stock_transfer",reference_id=str(obj.id),
                     lot_number=line.lot_number,serial_number=line.serial_number,notes=obj.notes))
         obj.status="posted"; audit(db,"post","stock_transfer",obj.id,obj.number, actor=str(principal["sub"])); db.commit()
-    except ValueError as exc: raise HTTPException(409, str(exc))
+    except ValueError as exc: raise HTTPException(409, str(exc)) from exc
     return {"id": obj.id, "number": obj.number, "status": obj.status}
 
 
@@ -1368,7 +1370,7 @@ def deliver_sales_order(order_id: int, data: SalesDeliveryCreate, db: Session = 
         link_documents(db,order.company_id,"sales_order",order.id,"sales_delivery",delivery.id,"fulfilled_by")
         complete_event(event,"sales_delivery",delivery.id,f"cost={total_cost}");audit(db,"deliver","sales_order",order.id,f"delivery={delivery.number}", actor=str(principal["sub"]), company_id=order.company_id);db.commit()
     except ValueError as exc:
-        db.rollback();raise HTTPException(409,str(exc))
+        db.rollback();raise HTTPException(409,str(exc)) from exc
     return {"id":delivery.id,"number":delivery.number,"order_status":order.status,"inventory_cost":str(total_cost),"replayed":False}
 
 
@@ -1412,7 +1414,7 @@ def integrated_sales_invoice(order_id: int, data: IntegratedSalesInvoiceCreate, 
     journal=JournalEntry(company_id=order.company_id,reference=f"AR-{invoice.number}",description=f"Integrated sales posting {order.number}",lines=[JournalLine(account_id=mapping[name],memo=invoice.number,debit=debit,credit=credit) for name,debit,credit in specs])
     db.add(journal);db.flush()
     try: journal.post()
-    except ValueError as exc: raise HTTPException(409,f"Integrated sales journal cannot post: {exc}")
+    except ValueError as exc: raise HTTPException(409,f"Integrated sales journal cannot post: {exc}") from exc
     db.flush();journal_id=journal.id;link_documents(db,order.company_id,"invoice",invoice.id,"journal_entry",journal.id,"posted_by")
     order.status="invoiced";link_documents(db,order.company_id,"sales_order",order.id,"invoice",invoice.id,"billed_by");complete_event(event,"invoice",invoice.id,f"journal_id={journal_id or ''}");db.commit()
     return invoice_view(invoice)|{"journal_id":journal_id,"replayed":False}
@@ -1448,7 +1450,7 @@ def integrated_supplier_invoice(order_id: int,data: SupplierInvoiceIntegratedCre
         journal=JournalEntry(company_id=order.company_id,reference=f"AP-{invoice.number}",description=f"Integrated procurement posting {order.number}",lines=[JournalLine(account_id=mapping[name],memo=invoice.number,debit=debit,credit=credit) for name,debit,credit in specs])
         db.add(journal);db.flush()
         try: journal.post()
-        except ValueError as exc: raise HTTPException(409,f"Integrated procurement journal cannot post: {exc}")
+        except ValueError as exc: raise HTTPException(409,f"Integrated procurement journal cannot post: {exc}") from exc
         db.flush();journal_id=journal.id;link_documents(db,order.company_id,"invoice",invoice.id,"journal_entry",journal.id,"posted_by")
     link_documents(db,order.company_id,"purchase_order",order.id,"invoice",invoice.id,"matched_to");complete_event(event,"invoice",invoice.id,f"match_status={match.status};journal_id={journal_id or ''}");db.commit()
     return invoice_view(invoice)|{"match_status":match.status,"quantity_variance":str(qty_var),"price_variance":str(price_var),"journal_id":journal_id,"replayed":False}
@@ -1550,7 +1552,7 @@ def integration_health(company_id:int,db:Session=Depends(get_db), principal=Depe
 def create_saved_report(data:SavedReportCreate,db:Session=Depends(get_db),principal=Depends(require_permission("reports:manage"))):
     from app.domain.reporting_rules import validate_report_parameters
     try:validate_report_parameters(data.report_type,data.parameters)
-    except ValueError as exc:raise HTTPException(400,str(exc))
+    except ValueError as exc:raise HTTPException(400,str(exc)) from exc
     require_company_access(principal, data.company_id)
     owner=str(principal["sub"])
     obj=SavedReport(company_id=data.company_id,name=data.name,report_type=data.report_type,parameters_json=json.dumps(data.parameters,sort_keys=True),owner=owner,shared=data.shared)
@@ -1582,7 +1584,7 @@ def execute_report(db: Session, company_id: int, report_type: str, parameters: d
         as_of = date.today()
         if parameters.get("as_of"):
             try: as_of = date.fromisoformat(str(parameters["as_of"]))
-            except ValueError: raise HTTPException(400, "as_of must be an ISO date")
+            except ValueError as exc: raise HTTPException(400, "as_of must be an ISO date") from exc
         result = ageing(company_id, "ar" if report_type == "ar_ageing" else "ap", as_of, db, principal)
     elif report_type == "sales_performance":
         result = sales_performance(company_id, db, principal)
@@ -1602,7 +1604,7 @@ def execute_report(db: Session, company_id: int, report_type: str, parameters: d
 def record_report_run(data:ReportRunCreate,db:Session=Depends(get_db),principal=Depends(require_permission("reports:run"))):
     from app.domain.reporting_rules import validate_report_parameters
     try:validate_report_parameters(data.report_type,data.parameters)
-    except ValueError as exc:raise HTTPException(400,str(exc))
+    except ValueError as exc:raise HTTPException(400,str(exc)) from exc
     require_company_access(principal, data.company_id)
     result, row_count = execute_report(db, data.company_id, data.report_type, data.parameters, principal)
     obj=ReportRun(company_id=data.company_id,report_type=data.report_type,parameters_json=json.dumps(data.parameters,sort_keys=True),
@@ -1681,8 +1683,8 @@ def ready_health(db:Session=Depends(get_db)):
     try:
         db.execute(select(func.count(Company.id))).scalar()
         return {"status":"ready","database":"ok","version":"0.8.2"}
-    except Exception:
-        raise HTTPException(503,"Database readiness check failed")
+    except Exception as exc:
+        raise HTTPException(503,"Database readiness check failed") from exc
 
 
 @router.get("/notifications")
@@ -1969,8 +1971,8 @@ def login(data:LoginRequest,db:Session=Depends(get_db)):
 def _mfa_user(db: Session, principal: dict, company_id: int | None = None) -> User:
     try:
         user_id = int(principal["sub"])
-    except (KeyError, TypeError, ValueError):
-        raise HTTPException(401, "Authentication required")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(401, "Authentication required") from exc
     user = db.get(User, user_id)
     if not user or not user.active:
         raise HTTPException(404, "User not found or inactive")
@@ -2068,8 +2070,8 @@ def create_role(data:RoleCreate,db:Session=Depends(get_db),principal=Depends(req
     require_company_access(principal, data.company_id)
     obj_permissions=normalize_permissions(data.permissions)
     try: validate_role_permissions(obj_permissions,actor_permissions=set(principal.get('permissions',[])))
-    except PermissionError as exc: raise HTTPException(403,str(exc))
-    except ValueError as exc: raise HTTPException(409,str(exc))
+    except PermissionError as exc: raise HTTPException(403,str(exc)) from exc
+    except ValueError as exc: raise HTTPException(409,str(exc)) from exc
     obj=Role(company_id=data.company_id,code=data.code.strip().lower(),name=data.name);db.add(obj);db.flush()
     db.add_all([RolePermission(role_id=obj.id,permission=x) for x in obj_permissions]);db.add(SecurityEvent(company_id=data.company_id,event_type="role_create",username=str(principal['sub']),outcome="success",details=obj.code));db.commit();db.refresh(obj)
     return {"id":obj.id,"code":obj.code,"name":obj.name,"permissions":obj_permissions}
@@ -2083,8 +2085,8 @@ def assign_user_role(user_id:int,data:UserRoleAssignment,db:Session=Depends(get_
     require_company_access(principal, user.company_id)
     role_permissions=db.scalars(select(RolePermission.permission).where(RolePermission.role_id==role.id)).all()
     try: validate_role_permissions(role_permissions,actor_permissions=set(principal.get('permissions',[])))
-    except PermissionError as exc: raise HTTPException(403,str(exc))
-    except ValueError as exc: raise HTTPException(409,str(exc))
+    except PermissionError as exc: raise HTTPException(403,str(exc)) from exc
+    except ValueError as exc: raise HTTPException(409,str(exc)) from exc
     require_approved_action(db, data.approval_id, user.company_id, "user", user.id, "role_assignment")
     db.add(UserRole(user_id=user.id,role_id=role.id));db.add(SecurityEvent(company_id=user.company_id,event_type="role_assign",username=user.username,outcome="success",details=role.code));db.commit()
     return {"user_id":user.id,"role_id":role.id,"assigned":True}
@@ -2371,7 +2373,7 @@ def sso_callback(code: str, state: str = Query(...), db: Session = Depends(get_d
                                code_verifier=verifier, nonce=nonce)
         info = userinfo(obj.issuer, tokens["access_token"])
     except (ValueError, KeyError) as exc:
-        raise HTTPException(401, str(exc) or "SSO callback validation failed")
+        raise HTTPException(401, str(exc) or "SSO callback validation failed") from exc
     email = (info.get("email") or info.get("preferred_username") or "").strip().lower()
     if not email or info.get("email_verified") is False:
         raise HTTPException(403, "SSO identity must provide a verified email address")
@@ -2392,8 +2394,8 @@ def sso_callback(code: str, state: str = Query(...), db: Session = Depends(get_d
 def change_password(data:ChangePasswordRequest,db:Session=Depends(get_db), principal=Depends(require_permission("data:write"))):
     try:
         user_id=int(principal["sub"])
-    except (KeyError, TypeError, ValueError):
-        raise HTTPException(401, "Authentication required")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(401, "Authentication required") from exc
     user=db.get(User,user_id)
     if not user or not user.active:
         raise HTTPException(401,"Current credentials invalid")
@@ -2404,7 +2406,7 @@ def change_password(data:ChangePasswordRequest,db:Session=Depends(get_db), princ
     try:
         validate_password(data.new_password)
     except ValueError as exc:
-        raise HTTPException(400,str(exc))
+        raise HTTPException(400,str(exc)) from exc
     user.password_hash=hash_password(data.new_password);user.must_change_password=False;user.failed_login_count=0;user.locked_until=None
     # Revoke every other session for this account; the session that just proved
     # knowledge of the old password stays signed in.
@@ -2449,7 +2451,7 @@ def approve_action(approval_id:int,data:ApprovalDecision,db:Session=Depends(get_
     if obj.status!="pending":raise HTTPException(409,"Approval is no longer pending")
     try:
         require_distinct_actor(obj.requested_by,str(principal['sub']),obj.action);obj.version=require_version(data.expected_version,obj.version)
-    except (PermissionError,ValueError) as exc:raise HTTPException(409,str(exc))
+    except (PermissionError,ValueError) as exc:raise HTTPException(409,str(exc)) from exc
     obj.status="approved";obj.approved_by=str(principal['sub']);obj.reason=data.reason;obj.decided_at=utcnow();db.commit()
     return {"id":obj.id,"status":obj.status,"version":obj.version,"approved_by":obj.approved_by}
 
@@ -2537,7 +2539,7 @@ def void_goods_receipt(receipt_id: int, db: Session = Depends(get_db), principal
             policy = get_inventory_policy(db, receipt.company_id, item_id, warehouse_id)
             new_on_hand = apply_movement(balance.on_hand_quantity, "issue", qty, policy.allow_negative if policy else False)
             prepared.append((item_id, warehouse_id, balance, new_on_hand, qty, val))
-    except ValueError as exc: raise HTTPException(409, f"Received stock was already consumed: {exc}")
+    except ValueError as exc: raise HTTPException(409, f"Received stock was already consumed: {exc}") from exc
     for item_id, warehouse_id, balance, new_on_hand, qty, val in prepared:
         unit_cost = balance.average_cost
         balance.on_hand_quantity = new_on_hand
@@ -2639,7 +2641,7 @@ def issue_work_order_components(work_order_id: int, data: WorkOrderIssue, db: Se
             new_on_hand = apply_movement(balance.on_hand_quantity, "issue", quantity, policy.allow_negative if policy else False)
             value = issue_value(quantity, balance.average_cost)
             prepared.append((item_id, quantity, balance, new_on_hand, value))
-    except ValueError as exc: raise HTTPException(409, str(exc))
+    except ValueError as exc: raise HTTPException(409, str(exc)) from exc
     total = Decimal("0")
     issued = []
     for item_id, quantity, balance, new_on_hand, value in prepared:
@@ -3082,7 +3084,7 @@ def send_invoice_email(invoice_id: int, data: SendInvoiceEmailRequest, db: Sessi
             server.sendmail(smtp_from or smtp_user or "peaops@localhost", [to], msg.as_string())
 
     except Exception as exc:
-        raise HTTPException(502, f"SMTP send failed: {exc}")
+        raise HTTPException(502, f"SMTP send failed: {exc}") from exc
 
     db.add(AuditEvent(action="email_invoice", entity_type="invoice", entity_id=str(inv.id), details=f"to={to}")); db.commit()
     return {"sent": True, "to": to, "subject": subj}
@@ -3325,7 +3327,7 @@ def schedule_saved_report(report_id: int, schedule_cron: str = Query(min_length=
     try:
         r.next_run_at = next_cron_run(schedule_cron, utcnow())
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise HTTPException(400, str(exc)) from exc
     r.schedule_cron = schedule_cron
     if delivery_email is not None:
         r.delivery_email = delivery_email.strip() or None
@@ -3345,7 +3347,7 @@ def provision_tenant(data: TenantCreate, db: Session = Depends(get_db), principa
     try:
         password_hash = hash_password(data.admin_password)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise HTTPException(400, str(exc)) from exc
     company = Company(code=code, name=data.name.strip(), base_currency=data.base_currency.upper())
     db.add(company); db.flush()
     tenant = Tenant(company_id=company.id, slug=slug, plan=data.plan, max_users=data.max_users, region=data.region)
@@ -3363,9 +3365,9 @@ def provision_tenant(data: TenantCreate, db: Session = Depends(get_db), principa
                          outcome="success", details=f"plan={data.plan} region={data.region}"))
     try:
         db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(409, "Tenant slug or company code already in use")
+        raise HTTPException(409, "Tenant slug or company code already in use") from exc
     db.refresh(tenant)
     return {"id": tenant.id, "slug": tenant.slug, "company_id": company.id, "plan": tenant.plan,
             "region": tenant.region, "admin_user_id": admin.id, "admin_username": admin.username,

@@ -35,7 +35,7 @@ def startup_self_check():
         db.close()
         print("Startup self-check: database OK")
     except Exception as exc:
-        raise RuntimeError(f"Startup self-check failed: {exc}")
+        raise RuntimeError(f"Startup self-check failed: {exc}") from exc
     if settings.report_scheduler_enabled:
         from app.services.report_scheduler import start_report_scheduler
         start_report_scheduler()

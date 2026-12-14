@@ -20,8 +20,8 @@ def validate_access_session(db: Session, payload: dict) -> dict:
         raise ValueError("Access session is no longer active")
     try:
         user_id = int(payload["sub"])
-    except (KeyError, TypeError, ValueError):
-        raise ValueError("Access token subject is invalid")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("Access token subject is invalid") from exc
     account = db.get(User, user_id)
     if not account or not account.active:
         raise ValueError("User account is not active")
@@ -33,7 +33,7 @@ def principal_from_token(db: Session, token: str) -> dict:
         payload = decode_access_token(token, settings.secret_key)
         return validate_access_session(db, payload)
     except (ValueError, KeyError) as exc:
-        raise HTTPException(401, str(exc) or "Invalid access token")
+        raise HTTPException(401, str(exc) or "Invalid access token") from exc
 
 
 def current_principal(credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
@@ -48,7 +48,7 @@ def require_permission(permission: str):
         try:
             authorize(set(principal.get('permissions', [])), permission)
         except PermissionError as exc:
-            raise HTTPException(403, str(exc))
+            raise HTTPException(403, str(exc)) from exc
         return principal
     return dependency
 

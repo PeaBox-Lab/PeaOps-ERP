@@ -139,7 +139,7 @@ def update_ticket(ticket_id: int, data: ServiceTicketPatch, db: Session = Depend
         try:
             new_status = transition_status(ticket.status, data.status)
         except ValueError as exc:
-            raise HTTPException(409, str(exc))
+            raise HTTPException(409, str(exc)) from exc
         ticket.status = new_status
         if new_status == "resolved":
             ticket.resolved_at = utcnow()

@@ -60,8 +60,8 @@ def validate_role_permissions(permissions:list[str],actor_permissions=None):
                 raise PermissionError(f'Only a platform super admin may grant {permission}')
             try:
                 authorize(actor,permission)
-            except PermissionError:
-                raise PermissionError(f'Cannot grant permission not held by actor: {permission}')
+            except PermissionError as exc:
+                raise PermissionError(f'Cannot grant permission not held by actor: {permission}') from exc
     return True
 
 def require_distinct_actor(created_by:str|None,acting_user:str,action:str):

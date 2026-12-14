@@ -91,7 +91,7 @@ def decode_access_token(token:str,secret:str,now:int|None=None,
         if current>=int(data['exp']):raise ValueError('Token expired')
         return data
     except (ValueError,KeyError,TypeError,binascii.Error,json.JSONDecodeError) as exc:
-        raise ValueError(str(exc) or 'Invalid access token')
+        raise ValueError(str(exc) or 'Invalid access token') from exc
 
 
 def create_refresh_token():

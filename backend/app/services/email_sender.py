@@ -63,7 +63,7 @@ def send_text_email(db, to_email, subject, body_text, attachment_bytes=None, fil
                 server.login(username, password)
             server.sendmail(msg['From'], [to_email], msg.as_string())
     except Exception as exc:
-        raise RuntimeError(f"SMTP send failed: {exc}")
+        raise RuntimeError(f"SMTP send failed: {exc}") from exc
     return {"sent": True, "to": to_email, "subject": subject}
 
 
@@ -89,5 +89,5 @@ def send_email(db, company_name, doc_number, document_type, to_email, subject, b
                 server.login(username, password)
             server.sendmail(msg['From'], [to_email], msg.as_string())
     except Exception as exc:
-        raise RuntimeError(f"SMTP send failed: {exc}")
+        raise RuntimeError(f"SMTP send failed: {exc}") from exc
     return {"sent": True, "to": to_email, "subject": subject}

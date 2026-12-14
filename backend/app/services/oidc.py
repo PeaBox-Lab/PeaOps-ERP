@@ -77,7 +77,7 @@ def validate_state(state: str, secret: str, issuer: str, client_id: str, redirec
             raise ValueError("SSO state does not match the current configuration")
         nonce = str(payload["n"])
     except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
-        raise ValueError(str(exc) or "Invalid SSO state")
+        raise ValueError(str(exc) or "Invalid SSO state") from exc
     verifier = _b64e(hmac.new(secret.encode(), f"pkce:{nonce}".encode(), hashlib.sha256).digest())
     return verifier, nonce
 
@@ -101,7 +101,7 @@ def validate_id_token(id_token: str | None, issuer: str, client_id: str, nonce: 
             raise ValueError("SSO id_token nonce mismatch")
         return claims
     except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
-        raise ValueError(str(exc) or "Invalid SSO id_token")
+        raise ValueError(str(exc) or "Invalid SSO id_token") from exc
 
 
 def auth_url(issuer: str, client_id: str, redirect_uri: str, scopes: str, state: str,
