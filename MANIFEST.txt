@@ -267,6 +267,7 @@
 ./docs/operations/MONITORING_AND_MAINTENANCE.md
 ./docs/operations/PILOT_OPERATIONS_GUIDE.md
 ./docs/operations/PRODUCTION_READINESS_CHECKLIST.md
+./docs/operations/RELEASING.md
 ./docs/operations/SERVER_DEPLOYMENT_GUIDE.md
 ./docs/operations/UPGRADE_AND_ROLLBACK.md
 ./docs/PROCUREMENT.md

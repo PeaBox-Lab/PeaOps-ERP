@@ -1,6 +1,14 @@
 
 # Changelog
 
+## Unreleased — Cosign release signing (keyless Sigstore bundles)
+### Added
+- Release workflow now **signs the zip, SBOM and checksum file with cosign keyless signing** (Sigstore bundle format, cosign v3.1.5 via the SHA-pinned `sigstore/cosign-installer` v4.1.4), **verifies every signature in-CI before publishing** (identity regexp scoped to this repo's workflows + GitHub Actions OIDC issuer), and uploads the three `.sigstore.json` bundles as release assets. The SBOM also gets its own build-provenance attestation.
+- `docs/operations/RELEASING.md`: artifact inventory and the three verification commands users should run (checksums, cosign verify-blob, `gh attestation verify`).
+
+### Verification
+Flag syntax validated against the exact cosign v3.1.5 binary the installer ships (SHA-256 checked against the installer's embedded bootstrap hash): local-key sign→verify round-trip passes and correctly rejects a tampered artifact. Keyless signing itself can only execute under GitHub Actions OIDC — first tagged release is the live proof.
+
 ## Unreleased — GSTR inward register + ITC summary
 ### Added
 - **`GET /gst/inward`**: books-side inward register derived live from posted AP invoices (drafts excluded), with supplier GSTIN and CGST/SGST/IGST split by supplier-vs-company state (mirrors the outward `_tax_split` rule). Cess is not modelled on invoice lines and reports 0.00; portal GSTR-2B matching is explicitly not performed.
