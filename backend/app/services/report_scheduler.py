@@ -7,11 +7,15 @@ recorded as failed runs (with the error in ``result_json``) and the
 schedule advances, so a broken report cannot spin every minute.
 
 The worker thread is opt-in (``PEAOPS_REPORT_SCHEDULER_ENABLED``); tests
-call :func:`run_due_reports` directly with a controlled ``now``.
+call :func:`run_due_reports` directly with a controlled ``now``. With
+``PEAOPS_REDIS_URL`` set, the worker elects a single leader per tick via a
+Redis lease (see ``_scheduler_tick``) so the scheduler can be enabled on
+every replica safely.
 """
 import json
 import threading
 import time
+import uuid
 from datetime import datetime
 
 from sqlalchemy import select
@@ -24,6 +28,29 @@ from app.domain.models import Company, ReportRun, SavedReport
 from app.services.email_sender import send_text_email
 
 ACTOR = "scheduler"
+
+# Distributed leader lease (Redis, when PEAOPS_REDIS_URL is configured):
+# exactly one replica sweeps per tick via SET NX EX; the lease is released
+# with a compare-and-delete Lua script and otherwise expires after
+# scheduler_lock_ttl_seconds, so a dead leader blocks the schedule for at
+# most one TTL. A sweep running longer than the TTL could overlap the next
+# leader — scheduled runs are recorded per sweep, so worst case is a
+# duplicate run record/email, never corrupted data.
+LOCK_KEY = "peaops:scheduler:lease"
+_RELEASE_SCRIPT = """
+if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end
+"""
+
+
+def acquire_scheduler_lease(client, token: str, ttl_seconds: int) -> bool:
+    return bool(client.set(LOCK_KEY, token, nx=True, ex=ttl_seconds))
+
+
+def release_scheduler_lease(client, token: str) -> None:
+    try:
+        client.eval(_RELEASE_SCRIPT, 1, LOCK_KEY, token)
+    except Exception:  # noqa: BLE001 - lease expiry is the backstop
+        pass
 
 
 def run_due_reports(db: Session, now: datetime) -> list[ReportRun]:
@@ -85,13 +112,41 @@ def run_due_reports(db: Session, now: datetime) -> list[ReportRun]:
     return created
 
 
-def _worker_loop(interval_seconds: int = 60) -> None:
+def _scheduler_tick() -> bool:
+    """Run one sweep if this replica wins the lease. Returns True if it ran.
+
+    Without Redis configured every replica runs (legacy single-replica
+    behaviour). With Redis configured, a replica that cannot acquire the
+    lease — or cannot reach Redis at all — skips the tick rather than risk
+    duplicate runs/emails.
+    """
+    from app.core import redis_client
+    from app.core.config import settings
     from app.core.db import SessionLocal
 
+    client = redis_client.get_client()
+    token = uuid.uuid4().hex
+    if client is not None:
+        try:
+            acquired = acquire_scheduler_lease(client, token, settings.scheduler_lock_ttl_seconds)
+        except Exception as exc:  # noqa: BLE001
+            print(f"report scheduler: lease unavailable ({exc}); skipping tick")
+            return False
+        if not acquired:
+            return False
+    try:
+        with SessionLocal() as db:
+            run_due_reports(db, utcnow())
+    finally:
+        if client is not None:
+            release_scheduler_lease(client, token)
+    return True
+
+
+def _worker_loop(interval_seconds: int = 60) -> None:
     while True:
         try:
-            with SessionLocal() as db:
-                run_due_reports(db, utcnow())
+            _scheduler_tick()
         except Exception as exc:  # noqa: BLE001 - keep the worker alive
             print(f"report scheduler tick failed: {exc}")
         time.sleep(interval_seconds)

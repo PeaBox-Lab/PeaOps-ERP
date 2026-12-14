@@ -132,7 +132,9 @@ below under "Residual".
 - Frozen baseline migration ✅ done 2026-12-13 (see CHANGELOG: v0.8.0 snapshot
   in `backend/alembic/baseline_models_0001.py`, reconcile `_0034`, nullability
   `_0035`; fresh PG16 + SQLite chains verified, old-style DB upgrade path
-  verified). Redis rate limiting, HA/PITR runbooks remain (backend roadmap).
+  verified). Redis rate limiting + scheduler election ✅ done 2026-12-14
+  (shared Lua limiter with in-process outage fallback, per-tick Redis lease;
+  real-Redis roundtrip verified). HA/PITR runbooks remain (backend roadmap).
 
 ## Compatibility rule
 Page IDs and hash shapes never break: renames are display-only, merges keep

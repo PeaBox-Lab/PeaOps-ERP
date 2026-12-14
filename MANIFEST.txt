@@ -57,6 +57,7 @@
 ./backend/app/core/db.py
 ./backend/app/core/middleware.py
 ./backend/app/core/rate_limit.py
+./backend/app/core/redis_client.py
 ./backend/app/core/runtime.py
 ./backend/app/core/timeutil.py
 ./backend/app/domain/__init__.py
@@ -117,6 +118,7 @@
 ./backend/tests/test_peawork_integration.py
 ./backend/tests/test_period_guard.py
 ./backend/tests/test_procurement_rules.py
+./backend/tests/test_redis_backends.py
 ./backend/tests/test_report_scheduler.py
 ./backend/tests/test_reporting_rules.py
 ./backend/tests/test_runtime_rules.py

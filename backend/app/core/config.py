@@ -17,6 +17,11 @@ class Settings(BaseSettings):
     gst_api_base_url: str = ""
     gst_api_token: str = ""
     report_scheduler_enabled: bool = False
+    # Shared-state backend for rate limiting + scheduler election. Empty =
+    # legacy single-process behaviour (in-process limiter, scheduler runs
+    # in every replica — only safe with one replica).
+    redis_url: str = ""
+    scheduler_lock_ttl_seconds: int = 600
     auto_create_schema: bool = True
     smtp_host: str = ""
     smtp_port: int = 587

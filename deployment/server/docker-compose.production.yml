@@ -21,6 +21,22 @@ services:
       timeout: 5s
       retries: 10
     networks: [backend]
+  redis:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits: {cpus: "0.5", memory: 512M}
+    networks: [backend]
   migrate:
     build: ../../backend
     security_opt: [no-new-privileges:true]
@@ -32,6 +48,7 @@ services:
       PEAOPS_ALLOWED_ORIGINS: ${PEAOPS_ALLOWED_ORIGINS:?set PEAOPS_ALLOWED_ORIGINS}
       PEAOPS_AUTO_CREATE_SCHEMA: "false"
       PEAOPS_REPORT_SCHEDULER_ENABLED: "true"
+      PEAOPS_REDIS_URL: redis://redis:6379/0
     depends_on:
       db:
         condition: service_healthy
@@ -51,6 +68,8 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      redis:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health/ready')"]
       interval: 15s
@@ -98,3 +117,4 @@ networks:
     driver: bridge
 volumes:
   peaops_db:
+  redis_data:

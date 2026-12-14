@@ -1,6 +1,16 @@
 
 # Changelog
 
+## Unreleased — Redis-backed rate limiting + scheduler election
+### Added
+- **Shared rate limiting**: when `PEAOPS_REDIS_URL` is set, the login/credential/abuse endpoint limits are enforced from Redis via an atomic Lua sliding-window script, so limits hold across all API workers/replicas (previously per-process). If Redis is unreachable, requests degrade to the in-process limiter rather than failing (documented in `rate_limit.py`).
+- **Scheduler leader election**: with Redis configured, the report-scheduler worker acquires a per-tick lease (`SET NX EX`, compare-and-delete release, TTL `PEAOPS_SCHEDULER_LOCK_TTL_SECONDS`=600s) so enabling the scheduler on every replica is safe — exactly one replica sweeps per tick; a dead leader blocks the schedule for at most one TTL. If Redis is unreachable the tick is skipped instead of risking duplicate runs/emails.
+- Production compose gains a digest-pinned, internal-only `redis` service (AOF persistence, healthcheck, memory/CPU limits); the API env anchor sets `PEAOPS_REDIS_URL=redis://redis:6379/0`.
+- `redis` added to both hashed lockfiles (regenerated; Windows fresh-venv install and Docker image build re-verified).
+
+### Tests
+`test_redis_backends.py`: fake-client tests for shared counting, outage fallback, lease exclusion/release semantics, and tick skip/run behaviour; a real-Redis roundtrip test gated on `PEAOPS_TEST_REDIS_URL` (verified against a live `redis:7-alpine`). Backend suite: **256 passed + 1 skipped** without a Redis URL (257 with).
+
 ## Unreleased — Frozen baseline migration (+ reconcile/nullability migrations)
 ### Fixed
 - **Migration `20261116_0001` no longer imports the live models.** It now creates the schema from `backend/alembic/baseline_models_0001.py`, a frozen snapshot of the v0.8.0 models (51 tables, standalone metadata) extracted from the v0.8.0 commit. Fresh installs now build their schema by running the real migration chain instead of whatever the code contained on upgrade day — which previously masked migration bugs (e.g. `_0002` creating `opportunities` before its `pipeline_stages` FK target existed; PostgreSQL rejected it, and `_0002` now creates prerequisites in dependency order).
