@@ -1,6 +1,16 @@
 
 # Changelog
 
+## Unreleased — HA/PITR: WAL-archiving overlay, PITR drill, runbook
+### Added
+- **`deployment/server/docker-compose.pitr.yml`** (opt-in overlay): enables WAL archiving to a named volume on the production db for point-in-time recovery.
+- **`deployment/server/scripts/pitr_drill.sh`**: self-contained drill (throwaway clusters) — archive WAL → base backup → write past the recovery point → restore base + replay archived WAL → assert pre-point row present / post-point row absent. Verified locally (PASSED) and wired into CI's restore-drill job. (Uses an xid recovery target for determinism; the runbook documents time-based targets for real restores.)
+- **`docs/operations/HA_PITR_RUNBOOK.md`**: recovery tiers with explicit RTO/RPO (Tier 0 dumps 24h/≤4h → Tier 1 PITR ~15min/≤1h → Tier 2 active-passive ~seconds/≤30min manual → Tier 3 managed HA), PITR enable/restore procedures, two-host failover steps with split-brain fencing, monitoring guidance, drill cadence + evidence log.
+- Prometheus alerts: `PeaOpsWALArchiverFailing` (critical) and `PeaOpsDatabaseInRecovery` (warning).
+
+### Verification
+Dump restore drill re-run locally against the live stack: **PASSED in ~29s** (demo volume; re-measure at production size). PITR drill PASSED locally. Both drills run in CI on every push.
+
 ## Unreleased — Redis-backed rate limiting + scheduler election
 ### Added
 - **Shared rate limiting**: when `PEAOPS_REDIS_URL` is set, the login/credential/abuse endpoint limits are enforced from Redis via an atomic Lua sliding-window script, so limits hold across all API workers/replicas (previously per-process). If Redis is unreachable, requests degrade to the in-process limiter rather than failing (documented in `rate_limit.py`).

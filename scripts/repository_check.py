@@ -20,6 +20,8 @@ REQUIRED = [
     'backend/alembic.ini', 'backend/alembic/env.py',
     'backend/requirements.lock', 'backend/requirements.runtime.lock',
     'backend/alembic/versions/20261116_0001_baseline.py', 'backend/alembic/baseline_models_0001.py',
+    'deployment/server/docker-compose.pitr.yml', 'deployment/server/scripts/pitr_drill.sh',
+    'docs/operations/HA_PITR_RUNBOOK.md',
     'deployment/server/docker-compose.production.yml',
     'deployment/server/docker-compose.monitoring.yml',
     'deployment/server/install.sh', 'deployment/server/install.ps1',

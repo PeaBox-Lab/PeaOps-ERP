@@ -297,6 +297,9 @@ jobs:
           test -n "$dump"
           echo "Backup archive: $dump"
           bash scripts/restore_drill.sh "$dump"
+      - name: PITR drill (WAL archive -> base backup -> point-in-time restore)
+        working-directory: deployment/server
+        run: bash scripts/pitr_drill.sh
       - name: Dump Compose logs on failure
         if: failure()
         run: docker compose --env-file deployment/server/.env.production -f deployment/server/docker-compose.production.yml logs --no-color

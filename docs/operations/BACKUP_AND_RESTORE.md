@@ -44,3 +44,7 @@ unrecoverable. Decryption command is printed at the end of each run.
 ## Production recovery
 
 Declare incident ownership, stop writes, preserve evidence, select the authorized recovery point, restore, validate, obtain business approval, reopen access and document data loss if any. See `docs/operations/INCIDENT_RESPONSE.md` and `UPGRADE_AND_ROLLBACK.md`.
+
+For point-in-time recovery (WAL archiving, RPO/RTO tiers, active-passive
+failover) see `docs/operations/HA_PITR_RUNBOOK.md`; the executable proof is
+`deployment/server/scripts/pitr_drill.sh` (also in CI's restore-drill job).

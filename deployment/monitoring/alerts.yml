@@ -36,6 +36,24 @@ groups:
           summary: "No API traffic for 30m"
           description: "Expected for idle pilots; investigate only if users report an outage."
 
+      - alert: PeaOpsWALArchiverFailing
+        # pg_stat_archiver_failed_count comes from postgres_exporter.
+        # Any increase breaks the PITR archive chain (HA_PITR_RUNBOOK.md).
+        expr: increase(pg_stat_archiver_failed_count[15m]) > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "PostgreSQL WAL archiver is failing"
+          description: "pg_stat_archiver_failed_count increased — archive_command is failing; PITR recovery points are broken until fixed."
+
+      - alert: PeaOpsDatabaseInRecovery
+        expr: pg_is_in_recovery == 1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "PostgreSQL is in recovery (standby)"
+          description: "Expected on a Tier-2 standby; investigate if this host should be primary (possible unintended failover)."
+
       - alert: PeaOpsScrapeTargetDown
         expr: up == 0
         for: 10m

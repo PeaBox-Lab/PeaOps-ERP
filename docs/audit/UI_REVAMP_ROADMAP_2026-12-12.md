@@ -134,7 +134,9 @@ below under "Residual".
   `_0035`; fresh PG16 + SQLite chains verified, old-style DB upgrade path
   verified). Redis rate limiting + scheduler election ✅ done 2026-12-14
   (shared Lua limiter with in-process outage fallback, per-tick Redis lease;
-  real-Redis roundtrip verified). HA/PITR runbooks remain (backend roadmap).
+  real-Redis roundtrip verified). HA/PITR ✅ done 2026-12-14
+  (`docs/operations/HA_PITR_RUNBOOK.md`, PITR overlay + drill; dump drill
+  re-verified locally ~29s at demo volume).
 
 ## Compatibility rule
 Page IDs and hash shapes never break: renames are display-only, merges keep

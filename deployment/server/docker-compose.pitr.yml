@@ -1,0 +1,25 @@
+# PITR overlay — opt-in WAL archiving on the production db (see
+# docs/operations/HA_PITR_RUNBOOK.md). Usage:
+#   docker compose --env-file .env.production \
+#     -f docker-compose.production.yml -f docker-compose.pitr.yml up -d db
+# WAL segments archive to the wal_archive named volume (ship it off-host with
+# your backups), enabling point-in-time recovery from a pg_basebackup base
+# backup taken with scripts/pitr_drill.sh-style commands.
+services:
+  db:
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=test ! -f /backups/wal/%f && cp %p /backups/wal/%f
+      - -c
+      - max_wal_senders=3
+      - -c
+      - hot_standby=on
+    volumes:
+      - wal_archive:/backups/wal
+volumes:
+  wal_archive:
