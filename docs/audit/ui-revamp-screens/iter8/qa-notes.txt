@@ -1,0 +1,4 @@
+article listed after create: true
+detail drawer: true
+csat rows: true
+ticket CSAT actions: true

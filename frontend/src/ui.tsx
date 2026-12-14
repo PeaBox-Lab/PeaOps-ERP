@@ -5,7 +5,7 @@ import { money } from './api';
 export const fmtCell = (k: string, v: unknown): string => {
   if (typeof v === 'boolean') return v ? 'Yes' : 'No';
   const n = typeof v === 'number' ? v : typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim()) ? Number(v) : NaN;
-  if (!Number.isNaN(n) && /amount|price|total|balance|budget|cost|value/i.test(k)) return money(n);
+  if (!Number.isNaN(n) && k !== 'value' && /amount|price|total|balance|budget|cost|value/i.test(k)) return money(n);
   return short(v);
 };
 

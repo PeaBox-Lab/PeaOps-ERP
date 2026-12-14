@@ -142,7 +142,11 @@ below under "Residual".
 - Cosign signing ✅ done 2026-12-14 (keyless bundles for zip/SBOM/checksums,
   in-CI verification, `RELEASING.md`; flag syntax proven against cosign
   v3.1.5 locally — first tagged release is the live OIDC proof).
-  Remaining: knowledge base/CSAT.
+- Knowledge base + CSAT ✅ done 2026-12-15 (KB articles with draft/published
+  visibility, per-ticket feedback + summary; screenshots iter8). The
+  long-running roadmap is now fully built; remaining items are operational
+  (first green Actions run, first tagged release, live-sandbox verifications
+  for NIC GST / OIDC IdP / PeaWork).
 
 ## Compatibility rule
 Page IDs and hash shapes never break: renames are display-only, merges keep

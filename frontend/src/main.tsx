@@ -912,6 +912,11 @@ const M: ModuleCfg[] = [
       { key: 'assigned_to', label: 'Assigned to', def: '' },
     ] }, actions: [
       { label: 'View comments', method: 'GET', permission: 'data:view', path: id => `/service/tickets/${id}/comments` },
+      { label: 'Record CSAT feedback', permission: 'data:view', path: id => `/service/tickets/${id}/feedback`, spec: { title: 'CSAT feedback (resolved tickets)', fields: [
+        { key: 'rating', label: 'Rating', type: 'select', required: true, def: '5', options: [['5', '5 — Excellent'], ['4', '4 — Good'], ['3', '3 — Okay'], ['2', '2 — Poor'], ['1', '1 — Terrible']] },
+        { key: 'comment', label: 'Comment (optional)', type: 'textarea', def: '' },
+      ] } },
+      { label: 'View CSAT feedback', method: 'GET', permission: 'data:view', path: id => `/service/tickets/${id}/feedback` },
       { label: 'Add comment', path: id => `/service/tickets/${id}/comments`, spec: { title: 'Add comment', fields: [
         { key: 'body', label: 'Comment', type: 'textarea', required: true, def: '' },
         { key: 'internal', label: 'Internal note (does not count as first response)', type: 'checkbox', def: 'false' },
@@ -922,6 +927,22 @@ const M: ModuleCfg[] = [
         { key: 'assigned_to', label: 'Assigned to', def: '' },
       ] } },
     ], note: 'SLA deadlines derive from priority at creation; the first public comment records the response time.', empty: 'No tickets yet.' },
+    { id: 'kb', title: 'Knowledge base', getPath: '/service/kb/articles', post: { label: 'New article', path: '/service/kb/articles', body: '{}' }, writePermission: 'data:write', spec: { title: 'New knowledge article', fields: [
+      { key: 'title', label: 'Title', required: true, placeholder: 'How to reset your password' },
+      { key: 'category', label: 'Category', def: 'general' },
+      { key: 'status', label: 'Status', type: 'select', def: 'draft', options: [['draft', 'Draft (writers only)'], ['published', 'Published']] },
+      { key: 'body', label: 'Body', type: 'textarea', required: true, placeholder: 'Step-by-step… markdown is shown as plain text.' },
+    ] }, actions: [
+      { label: 'View article', method: 'GET', permission: 'data:view', path: id => `/service/kb/articles/${id}` },
+      { label: 'Edit article', method: 'PATCH', permission: 'data:write', path: id => `/service/kb/articles/${id}`, spec: { title: 'Edit knowledge article', method: 'PATCH', fields: [
+        { key: 'title', label: 'Title' },
+        { key: 'category', label: 'Category' },
+        { key: 'status', label: 'Status', type: 'select', options: [['draft', 'Draft (writers only)'], ['published', 'Published']] },
+        { key: 'body', label: 'Body', type: 'textarea' },
+      ] } },
+      { label: 'Delete article', method: 'DELETE', permission: 'data:write', path: id => `/service/kb/articles/${id}` },
+    ], note: 'Readers see published articles only; selecting a row shows it below and bumps its view count.', empty: 'No published articles yet.' },
+    { id: 'csat', title: 'CSAT summary', getPath: '/service/csat-summary', listKey: 'rows', empty: 'No feedback yet.', note: 'Customer-satisfaction ratings on resolved tickets: average, volume and response rate.' },
   ]},
   { id: 'admin', label: 'Administration', icon: '◘', pages: [
     { id: 'smtp', title: 'Email / SMTP', getPath: '/admin/smtp-settings', prefill: true, post: { label: 'Save SMTP settings', path: '/admin/smtp-settings', body: '{}' }, spec: { title: 'SMTP / email settings', method: 'PUT', fields: [

@@ -1,6 +1,15 @@
 
 # Changelog
 
+## Unreleased — Service-desk knowledge base + CSAT
+### Added
+- **Knowledge base** (`knowledge_articles`, migration `_0036`): draft/published articles with category, author and a view counter. Readers (`data:view`) see published articles only (search/category filters); drafts are writer-only (403 on list-by-status, 404 on direct read); create/patch/delete require `data:write`, all company-scoped and audit-logged.
+- **CSAT feedback** (`ticket_feedback`, one per ticket): rating 1–5 + comment collected after a ticket is resolved/closed (409 otherwise), re-submission replaces the previous rating. `GET /service/csat-summary` reports average rating, response distribution, and response rate over finished tickets.
+- Frontend (Service desk module): **Knowledge base** page (create/publish, edit, delete, view-counting detail), **CSAT summary** page, and Record/View CSAT feedback actions on tickets. Fixed the DataTable money formatter money-formatting the generic `value` column (CSAT metrics showed ₹0.00).
+
+### Tests
+`test_service_kb_csat.py` (3 tests): publish/list/search/view-count, draft visibility rules, patch/delete, cross-company guards, feedback lifecycle (409 pre-resolution, upsert, summary math). Backend **263 passed + 1 skipped**; Playwright 11/11; screenshot QA (`iter8/`) with an article created and published through the UI. Frontend `tsc` clean.
+
 ## Unreleased — Cosign release signing (keyless Sigstore bundles)
 ### Added
 - Release workflow now **signs the zip, SBOM and checksum file with cosign keyless signing** (Sigstore bundle format, cosign v3.1.5 via the SHA-pinned `sigstore/cosign-installer` v4.1.4), **verifies every signature in-CI before publishing** (identity regexp scoped to this repo's workflows + GitHub Actions OIDC issuer), and uploads the three `.sigstore.json` bundles as release assets. The SBOM also gets its own build-provenance attestation.
