@@ -217,6 +217,124 @@ def gstr1_export(company_id: int = Query(...), from_date: date = Query(...), to_
     }
 
 
+def _inward_invoices(db: Session, company_id: int, from_date: date, to_date: date) -> list[Invoice]:
+    if to_date < from_date:
+        raise HTTPException(400, "to_date cannot precede from_date")
+    return db.scalars(select(Invoice).where(
+        Invoice.company_id == company_id, Invoice.invoice_type == "ap",
+        Invoice.status.in_(["open", "partially_paid", "paid"]),
+        Invoice.invoice_date >= from_date, Invoice.invoice_date <= to_date,
+    ).order_by(Invoice.invoice_date, Invoice.id)).all()
+
+
+def _inward_tax_split(db: Session, inv: Invoice, company: Company | None) -> tuple[Decimal, Decimal, Decimal, Decimal, Party | None]:
+    """(taxable, cgst, sgst, igst, supplier) — mirror of _tax_split with the
+    supplier/buyer roles reversed: intra-state when the supplier's GSTIN
+    state matches the company's state, otherwise IGST."""
+    supplier = db.get(Party, inv.party_id)
+    company_state = (company.state_code if company else None) or _state_code(company.gstin if company else None)
+    supplier_state = _state_code(supplier.gstin if supplier else None)
+    intra = bool(company_state and supplier_state and company_state == supplier_state)
+    tax = Decimal(inv.tax_amount or 0)
+    if intra:
+        half = (tax / 2).quantize(Decimal("0.01"))
+        return Decimal(inv.subtotal or 0), half, half, ZERO, supplier
+    return Decimal(inv.subtotal or 0), ZERO, ZERO, tax, supplier
+
+
+def _inward_totals(db: Session, company_id: int, company: Company | None,
+                   from_date: date, to_date: date) -> dict:
+    taxable_total = cgst_total = sgst_total = igst_total = ZERO
+    invoices = _inward_invoices(db, company_id, from_date, to_date)
+    for inv in invoices:
+        taxable, cgst, sgst, igst, _supplier = _inward_tax_split(db, inv, company)
+        taxable_total += taxable; cgst_total += cgst; sgst_total += sgst; igst_total += igst
+    return {"taxable": taxable_total, "cgst": cgst_total, "sgst": sgst_total,
+            "igst": igst_total, "count": len(invoices)}
+
+
+@router.get("/inward")
+def gst_inward_register(company_id: int = Query(...), from_date: date = Query(...), to_date: date = Query(...),
+                        db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    """Inward supplies register (GSTR-2A-style, derived from posted AP invoices).
+
+    ITC heads split by supplier-vs-company state; cess is not modelled on
+    invoice lines and is reported as 0.00. Portal GSTR-2B matching is not
+    performed — this register is the books-side view ITC is claimed from.
+    """
+    require_company_access(principal, company_id)
+    company = db.get(Company, company_id)
+    entries = []
+    taxable_total = cgst_total = sgst_total = igst_total = ZERO
+    for inv in _inward_invoices(db, company_id, from_date, to_date):
+        taxable, cgst, sgst, igst, supplier = _inward_tax_split(db, inv, company)
+        entries.append({
+            "inv_no": inv.number, "inv_date": inv.invoice_date.isoformat(),
+            "supplier_name": supplier.name if supplier else "",
+            "supplier_gstin": supplier.gstin if supplier and supplier.gstin else "",
+            "taxable_value": _money(taxable), "cgst": _money(cgst), "sgst": _money(sgst),
+            "igst": _money(igst), "cess": _money(ZERO), "total": _money(Decimal(inv.total_amount or 0)),
+            "status": inv.status,
+        })
+        taxable_total += taxable; cgst_total += cgst; sgst_total += sgst; igst_total += igst
+    return {
+        "gstin": company.gstin if company else None,
+        "from_date": from_date.isoformat(), "to_date": to_date.isoformat(),
+        "invoices": entries,
+        "totals": {"invoice_count": len(entries), "taxable_value": _money(taxable_total),
+                   "cgst": _money(cgst_total), "sgst": _money(sgst_total),
+                   "igst": _money(igst_total), "cess": _money(ZERO),
+                   "tax": _money(cgst_total + sgst_total + igst_total)},
+    }
+
+
+@router.get("/itc-summary")
+def gst_itc_summary(company_id: int = Query(...), from_date: date = Query(...), to_date: date = Query(...),
+                    db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+    """ITC available (inward) vs outward tax liability for the period.
+
+    Net payable is reported at whole-tax level: head-wise set-off ordering
+    (IGST-first utilisation rules) is not modelled, so compare the totals
+    and the per-head indicative rows rather than filing head-wise amounts
+    directly from this summary.
+    """
+    require_company_access(principal, company_id)
+    company = db.get(Company, company_id)
+    inward = _inward_totals(db, company_id, company, from_date, to_date)
+    out_taxable = out_cgst = out_sgst = out_igst = ZERO
+    outward = _outward_invoices(db, company_id, from_date, to_date)
+    for inv in outward:
+        taxable, cgst, sgst, igst, _buyer = _tax_split(db, inv, company)
+        out_taxable += taxable; out_cgst += cgst; out_sgst += sgst; out_igst += igst
+    itc_total = inward["cgst"] + inward["sgst"] + inward["igst"]
+    out_total = out_cgst + out_sgst + out_igst
+    rows = [
+        {"head": "IGST", "itc": _money(inward["igst"]), "outward_tax": _money(out_igst),
+         "net_indicative": _money(out_igst - inward["igst"])},
+        {"head": "CGST", "itc": _money(inward["cgst"]), "outward_tax": _money(out_cgst),
+         "net_indicative": _money(out_cgst - inward["cgst"])},
+        {"head": "SGST", "itc": _money(inward["sgst"]), "outward_tax": _money(out_sgst),
+         "net_indicative": _money(out_sgst - inward["sgst"])},
+        {"head": "CESS", "itc": _money(ZERO), "outward_tax": _money(ZERO), "net_indicative": _money(ZERO)},
+        {"head": "Total", "itc": _money(itc_total), "outward_tax": _money(out_total),
+         "net_indicative": _money(out_total - itc_total)},
+    ]
+    return {
+        "gstin": company.gstin if company else None,
+        "from_date": from_date.isoformat(), "to_date": to_date.isoformat(),
+        "inward_invoice_count": inward["count"], "outward_invoice_count": len(outward),
+        "itc": {"taxable_value": _money(inward["taxable"]), "cgst": _money(inward["cgst"]),
+                "sgst": _money(inward["sgst"]), "igst": _money(inward["igst"]),
+                "cess": _money(ZERO), "total": _money(itc_total)},
+        "outward": {"taxable_value": _money(out_taxable), "cgst": _money(out_cgst),
+                    "sgst": _money(out_sgst), "igst": _money(out_igst),
+                    "cess": _money(ZERO), "total": _money(out_total)},
+        "net_payable_total": _money(max(out_total - itc_total, ZERO)),
+        "credit_carried_forward": _money(max(itc_total - out_total, ZERO)),
+        "rows": rows,
+    }
+
+
 @router.get("/gstr3b")
 def gstr3b_export(company_id: int = Query(...), from_date: date = Query(...), to_date: date = Query(...),
                   db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
@@ -227,13 +345,21 @@ def gstr3b_export(company_id: int = Query(...), from_date: date = Query(...), to
     for inv in invoices:
         taxable, cgst, sgst, igst, _buyer = _tax_split(db, inv, company)
         taxable_total += taxable; cgst_total += cgst; sgst_total += sgst; igst_total += igst
+    inward = _inward_totals(db, company_id, company, from_date, to_date)
+    itc_total = inward["cgst"] + inward["sgst"] + inward["igst"]
+    out_total = cgst_total + sgst_total + igst_total
     return {
         "gstin": company.gstin if company else None,
         "from_date": from_date.isoformat(), "to_date": to_date.isoformat(),
         "taxable_value": _money(taxable_total), "cgst": _money(cgst_total),
         "sgst": _money(sgst_total), "igst": _money(igst_total),
-        "total_tax": _money(cgst_total + sgst_total + igst_total),
+        "total_tax": _money(out_total),
         "invoice_count": len(invoices),
+        "itc": {"cgst": _money(inward["cgst"]), "sgst": _money(inward["sgst"]),
+                "igst": _money(inward["igst"]), "cess": _money(ZERO),
+                "total": _money(itc_total), "inward_invoice_count": inward["count"]},
+        "net_payable": _money(max(out_total - itc_total, ZERO)),
+        "credit_carried_forward": _money(max(itc_total - out_total, ZERO)),
     }
 
 

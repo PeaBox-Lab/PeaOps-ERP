@@ -25,6 +25,8 @@ type PageCfg = {
   group?: string;
   /** Page-level read permission override (e.g. own-account MFA inside the admin-only Administration module). */
   readPermission?: string;
+  /** When the GET returns an object, render this array property as the table rows (e.g. GST inward register). */
+  listKey?: string;
   /** Prefill the create form from the loaded view record (settings pages). */
   prefill?: boolean;
 };
@@ -56,7 +58,10 @@ function EntityPage({ page, record, moduleLabel, initialTab }: { page: PageCfg; 
     try {
       const path = page.getPath.includes('?') ? `${page.getPath}&company_id=${CID()}` : `${page.getPath}?company_id=${CID()}`;
       const data = await api<unknown>(path);
-      setRows(Array.isArray(data) ? data as Array<Record<string, unknown>> : [data as Record<string, unknown>]);
+      if (Array.isArray(data)) setRows(data as Array<Record<string, unknown>>);
+      else if (page.listKey && data && typeof data === 'object' && Array.isArray((data as Record<string, unknown>)[page.listKey]))
+        setRows((data as Record<string, unknown>)[page.listKey] as Array<Record<string, unknown>>);
+      else setRows([data as Record<string, unknown>]);
     } catch (err) { setError(err instanceof Error ? err.message : 'Failed'); }
     finally { setLoading(false); }
   }, [page.getPath]);
@@ -1114,6 +1119,10 @@ function buildModules(): ModuleCfg[] {
       { key: 'expense_account_id', label: 'Expense account (procurement)', type: 'select', asNumber: true, optionsFrom: ACCOUNT_SRC },
       { key: 'inventory_account_id', label: 'Inventory account (both)', type: 'select', asNumber: true, optionsFrom: ACCOUNT_SRC },
     ] } });
+  pages.push(
+    { id: 'gst-inward', title: 'GSTR inward (ITC register)', group: 'India tax (GST / TDS)', listKey: 'invoices', getPath: `/gst/inward?from_date=${today()}&to_date=${today()}`, empty: 'No posted supplier invoices in this period.', note: 'Books-side inward register derived from posted AP invoices; ITC heads split by supplier-vs-company state. Cess is not modelled (0.00). Portal GSTR-2B matching is not performed.' },
+    { id: 'itc-summary', title: 'ITC summary', group: 'India tax (GST / TDS)', listKey: 'rows', getPath: `/gst/itc-summary?from_date=${today()}&to_date=${today()}`, empty: 'No GST activity in this period.', note: 'ITC available vs outward liability. Net payable is at whole-tax level; head-wise set-off ordering is indicative only.' },
+  );
   const financeModule: ModuleCfg = { ...fin, pages };
   const out: ModuleCfg[] = [];
   for (const m of SRC) {

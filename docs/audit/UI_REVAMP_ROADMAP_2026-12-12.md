@@ -137,6 +137,9 @@ below under "Residual".
   real-Redis roundtrip verified). HA/PITR ✅ done 2026-12-14
   (`docs/operations/HA_PITR_RUNBOOK.md`, PITR overlay + drill; dump drill
   re-verified locally ~29s at demo volume).
+- GSTR inward/ITC ✅ done 2026-12-14 (`/gst/inward`, `/gst/itc-summary`,
+  GSTR-3B ITC block; screenshots iter7). Remaining: cosign signing,
+  knowledge base/CSAT.
 
 ## Compatibility rule
 Page IDs and hash shapes never break: renames are display-only, merges keep

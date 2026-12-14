@@ -1,6 +1,16 @@
 
 # Changelog
 
+## Unreleased — GSTR inward register + ITC summary
+### Added
+- **`GET /gst/inward`**: books-side inward register derived live from posted AP invoices (drafts excluded), with supplier GSTIN and CGST/SGST/IGST split by supplier-vs-company state (mirrors the outward `_tax_split` rule). Cess is not modelled on invoice lines and reports 0.00; portal GSTR-2B matching is explicitly not performed.
+- **`GET /gst/itc-summary`**: ITC available by head vs outward liability, whole-tax net payable, credit carried forward, and per-head indicative rows (head-wise set-off ordering is documented as indicative, not filing-ready).
+- **GSTR-3B** now includes an additive `itc` block plus `net_payable` and `credit_carried_forward` (existing fields unchanged).
+- Frontend: **GSTR inward (ITC register)** and **ITC summary** pages under Finance → India tax, backed by a new generic `listKey` page option so object responses render their embedded row arrays as tables.
+
+### Tests
+`test_gst_inward_itc.py` (4 tests): intra/inter splits, draft/AR exclusion, netting + carry-forward, inverted-range 400, cross-company 403. Backend **260 passed + 1 skipped**; Playwright 11/11; screenshot QA (`docs/audit/ui-revamp-screens/iter7/`) with a real posted inter-state AP invoice (IGST ₹900.00).
+
 ## Unreleased — HA/PITR: WAL-archiving overlay, PITR drill, runbook
 ### Added
 - **`deployment/server/docker-compose.pitr.yml`** (opt-in overlay): enables WAL archiving to a named volume on the production db for point-in-time recovery.

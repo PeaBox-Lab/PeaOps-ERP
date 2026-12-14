@@ -1,0 +1,6 @@
+api login: 200 {"access_token":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwiY29tcGFueV
+party create: 200 id=5
+ap invoice create: 200 PINV00001
+ap invoice post: 200
+inward shows IGST row: true
+itc summary rows visible: true
