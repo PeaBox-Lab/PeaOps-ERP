@@ -17,6 +17,7 @@ REQUIRED = [
     '.github/workflows/ci.yml', '.github/workflows/build-test.yml',
     '.github/workflows/security.yml', '.github/workflows/security-scan.yml',
     '.github/workflows/release.yml', '.github/dependabot.yml',
+    'AGENTS.md', 'docs/operations/AGENT_SDLC.md', 'backend/ruff.toml',
     'backend/alembic.ini', 'backend/alembic/env.py',
     'backend/requirements.lock', 'backend/requirements.runtime.lock',
     'backend/alembic/versions/20261116_0001_baseline.py', 'backend/alembic/baseline_models_0001.py',

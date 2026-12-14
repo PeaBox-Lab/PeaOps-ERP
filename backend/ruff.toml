@@ -1,0 +1,24 @@
+# Ruff configuration for the PeaOps backend (adopted 2026-12-15).
+#
+# Rule set: pycodestyle import/error groups (E4/E7/E9) plus pyflakes (F) --
+# the high-signal correctness rules. The pure-layout rules E701/E702
+# (multiple statements on one line) are ignored because this codebase's
+# established style is compact single-line functions and handlers;
+# reformatting ~960 lines is a separate, deliberate change (AGENTS.md §5:
+# minimal, focused changes), not part of adopting a linter.
+#
+# Do not add ignores to silence individual findings -- fix them instead.
+# Extending the rule set (e.g. B, UP, S) is welcome as a deliberate follow-up.
+target-version = "py312"
+line-length = 120
+
+[lint]
+select = ["E4", "E7", "E9", "F"]
+ignore = [
+    "E701", # multiple statements on one line (colon) -- see header
+    "E702", # multiple statements on one line (semicolon) -- see header
+]
+
+[lint.per-file-ignores]
+# conftest sets PEAOPS_* environment variables before importing the app.
+"tests/conftest.py" = ["E402"]

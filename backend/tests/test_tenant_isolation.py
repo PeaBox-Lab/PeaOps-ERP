@@ -146,7 +146,7 @@ def test_company_cannot_read_other_company_items():
         db.commit()
         a_id, b_id = a.id, b.id
 
-    ha = _auth(a_id, "admin", "Admin@123456")
+    _auth(a_id, "admin", "Admin@123456")
     hb = _auth(b_id, "admin", "Admin@123456")
 
     # B lists own company

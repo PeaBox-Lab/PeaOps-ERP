@@ -5,7 +5,6 @@ Revises: 20261117_0002
 """
 from alembic import op
 import sqlalchemy as sa
-from app.core.db import Base
 from app.domain import models  # noqa: F401
 
 revision = '20261118_0003'

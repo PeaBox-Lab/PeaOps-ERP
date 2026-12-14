@@ -1,7 +1,6 @@
 """GSTR inward register + ITC summary (derived from posted AP invoices)."""
 import uuid
 from datetime import date
-from decimal import Decimal
 
 from fastapi.testclient import TestClient
 

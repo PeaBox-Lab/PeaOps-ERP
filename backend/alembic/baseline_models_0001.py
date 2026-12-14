@@ -20,13 +20,13 @@ from enum import Enum
 from sqlalchemy import String, Date, DateTime, ForeignKey, Numeric, Boolean, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.orm import DeclarativeBase
+from app.domain.rules import validate_journal, calculate_invoice, allocate_balance, ageing_bucket as resolve_ageing_bucket, issue_number
 
 
 class Base(DeclarativeBase):
     # Frozen-snapshot metadata, deliberately separate from app.core.db.Base
     # so importing this module never collides with the live models.
     pass
-from app.domain.rules import validate_journal, calculate_invoice, allocate_balance, ageing_bucket as resolve_ageing_bucket, issue_number
 MONEY_ZERO = Decimal("0.00")
 class EntryStatus(str, Enum):
     DRAFT = "draft"

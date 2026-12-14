@@ -1,6 +1,5 @@
 """Global cross-document search for a company. Returns lightweight hits grouped by type."""
-import re
-from sqlalchemy import select, func
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.domain.models import Invoice, SalesOrder, PurchaseOrder, SalesQuote, Party, Item
 
@@ -13,7 +12,6 @@ def global_search(db: Session, company_id: int, q: str, limit: int = 20):
     q_norm = (q or "").strip()
     if len(q_norm) < 2:
         return {"query": q_norm, "hits": []}
-    pat = q_norm.lower()
     lim = max(1, min(int(limit), 50))
 
     hits = []

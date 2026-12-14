@@ -78,7 +78,7 @@ async function authenticatedFetch(path: string, init: RequestInit = {}): Promise
   if (!s) { expireToLogin(); throw new Error('Session expired — sign in again'); }
   const doFetch = () => fetch(`${API}${path}`, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...(s ? { Authorization: `Bearer ${s.token}` } : {}), ...(init.headers || {}) },
+    headers: { 'Content-Type': 'application/json', ...(s ? { Authorization: `Bearer ${s.token}` } : {}), ...init.headers },
   });
   let res = await doFetch();
   if (res.status === 401 && s) {
@@ -97,7 +97,7 @@ async function authenticatedFetch(path: string, init: RequestInit = {}): Promise
 
 async function request<T>(path: string, init: RequestInit = {}, auth = true): Promise<T> {
   if (!auth) {
-    const res = await fetch(`${API}${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...(init.headers || {}) } });
+    const res = await fetch(`${API}${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...init.headers } });
     if (!res.ok) {
       let detail = `${res.status} ${res.statusText}`;
       try { const b = await res.json(); const formatted = formatDetail(b); if (formatted) detail = formatted; } catch { /* ignore */ }

@@ -3,13 +3,12 @@ import uuid
 from datetime import date
 from xml.etree import ElementTree
 
-import pytest
 from fastapi.testclient import TestClient
 
 from app.core.db import SessionLocal
 from app.domain.models import (
-    Account, ApprovalRecord, Company, Item, Party, Role, RolePermission,
-    User, UserRole, Project,
+    Account, ApprovalRecord, Company, Party, Role, RolePermission,
+    User, UserRole,
 )
 from app.main import app
 from app.security.mfa import totp_code
@@ -121,8 +120,9 @@ def test_work_order_requires_same_company_bom():
     bom_b = client.post("/api/v1/bill-of-materials", json={"company_id": b_id, "item_id": item_b,
                                                            "revision": 1}, headers=hb).json()["id"]
 
-    payload = lambda bom_id: {"company_id": a_id, "number": f"WO-{suffix_a}", "bom_id": bom_id,
-                              "planned_date": str(date.today()), "quantity": 1}
+    def payload(bom_id):
+        return {"company_id": a_id, "number": f"WO-{suffix_a}", "bom_id": bom_id,
+                "planned_date": str(date.today()), "quantity": 1}
     assert client.post("/api/v1/work-orders", json=payload(bom_b), headers=ha).status_code == 404
     assert client.post("/api/v1/work-orders", json=payload(999999), headers=ha).status_code == 404
     no_bom = payload(bom_a); no_bom.pop("bom_id")
@@ -358,7 +358,7 @@ def test_audit_events_record_actor_and_company():
     'system' and audit rows had no company scope, so financial postings and
     master-data writes could not be attributed. Both route-level audit()
     and finance _audit() must record the acting user and company."""
-    from app.domain.models import Account, AuditEvent, Party, PostingProfile
+    from app.domain.models import AuditEvent, PostingProfile
 
     company_id, suffix = _seed_company("AUDIT")
     with SessionLocal() as db:

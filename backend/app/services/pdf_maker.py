@@ -2,15 +2,16 @@
 from io import BytesIO
 from xml.sax.saxutils import escape as _xml_escape
 
-
-def pdf_text(value) -> str:
-    """Escape dynamic text before it is interpolated into a reportlab Paragraph."""
-    return _xml_escape("" if value is None else str(value)).replace("\r\n", "\n").replace("\n", "<br/>")
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+
+
+def pdf_text(value) -> str:
+    """Escape dynamic text before it is interpolated into a reportlab Paragraph."""
+    return _xml_escape("" if value is None else str(value)).replace("\r\n", "\n").replace("\n", "<br/>")
 
 def build_document(company_name: str, company_code: str, company_currency: str, party_name: str, party_code: str, party_gstin: str | None, doc_number: str, document_type: str, issue_date, due_date, status: str, lines: list[dict], totals: list[tuple], footer_extra: list[str] | None = None, party_label: str = "Bill To"):
     buf = BytesIO()

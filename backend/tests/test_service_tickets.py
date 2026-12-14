@@ -166,7 +166,7 @@ def test_ticket_customer_and_assignee_are_company_validated():
 
     company_id, _ = _seed("SVCV")
     other_id, _ = _seed("SVCVO")
-    headers, other_headers = _auth(company_id), _auth(other_id)
+    headers = _auth(company_id)
     with SessionLocal() as db:
         foreign_customer = Party(company_id=other_id, party_type="customer", code=f"FC-{uuid.uuid4().hex[:6]}", name="Foreign")
         db.add(foreign_customer); db.commit(); foreign_id = foreign_customer.id

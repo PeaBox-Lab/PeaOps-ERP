@@ -3,11 +3,11 @@
 Every write is permission-protected and every read/write is scoped to the
 authenticated principal's company (wildcard admins may operate cross-company).
 """
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.core.db import get_db
 from app.core.timeutil import utcnow
 from app.domain.models import (
-    Company, Department, Designation, Employee, Attendance, LeaveBalance,
+    Department, Designation, Employee, Attendance, LeaveBalance,
     LeaveRequest, SalaryStructure, PayrollRun, Payslip, ExpenseClaim,
     Project, ProjectTask, ProjectTimeEntry, AuditEvent,
 )

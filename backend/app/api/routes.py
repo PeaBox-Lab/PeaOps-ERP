@@ -21,7 +21,7 @@ from app.services.email_sender import send_email
 from xml.sax.saxutils import escape as xml_escape
 from .tenant import require_company_access, entity_for_company, validate_account_ids
 from app.api.finance_routes import post_invoice_gl, post_payment_gl, _post_source_journal
-from app.domain.period_guard import find_blocked_period, PeriodClosed
+from app.domain.period_guard import find_blocked_period
 from app.domain.models import (
     Company, Account, JournalEntry, JournalLine, AuditEvent, Party, FiscalPeriod,
     NumberSequence, BankAccount, Invoice, InvoiceLine, Payment, Item,
@@ -31,14 +31,14 @@ from app.domain.models import (
     GoodsReceipt, GoodsReceiptLine, Warehouse, InventoryPolicy, InventoryBalance,
     InventoryMovement, InventoryLot, InventoryCycleCount, StockTransfer, StockTransferLine, IntegrationEvent, DocumentLink,
     PostingProfile, SalesDelivery, SalesDeliveryLine, SupplierInvoiceMatch,
-    SavedReport, ReportRun, DataQualityFinding, User, Role, RolePermission,
+    SavedReport, ReportRun, User, Role, RolePermission,
     UserRole, SecurityEvent, AuthSession, ApprovalRecord, Notification, Attachment, BankReconciliation, FixedAsset, Lead, Opportunity,
     PipelineStage, Task,
     BillOfMaterial, BillOfMaterialLine, WorkOrder,
     Project, ProjectTask, ProjectMilestone, ProjectTimeEntry,
     MaintenanceAsset, MaintenanceWorkOrder,
     LedgerConsolidation, TreasuryAccount, LandedCost, Tenant, SmtpSetting,
-    Group, GroupCompany, GroupMember, SsoSetting
+    GroupCompany, GroupMember, SsoSetting
 )
 from .schemas import (
     CompanyCreate, AccountCreate, JournalCreate, PartyCreate, FiscalPeriodCreate,
@@ -48,8 +48,7 @@ from .schemas import (
     SupplierQuoteConversion, GoodsReceiptCreate, InventoryPolicyCreate, InventoryLotCreate, CycleCountCreate, InventoryMovementCreate, StockTransferCreate, InventoryReservation, PostingProfileCreate,
     SalesDeliveryCreate, IntegratedSalesInvoiceCreate, SupplierInvoiceIntegratedCreate,
     SavedReportCreate, ReportRunCreate, UserCreate, LoginRequest, RoleCreate,
-    UserRoleAssignment, RefreshRequest, LogoutRequest, ApprovalCreate, ApprovalDecision, ChangePasswordRequest, SendInvoiceEmailRequest, SmtpSettingCreate, ItemCreate, ItemUpdate, WarehouseCreate, WarehouseUpdate,
-    BillOfMaterialCreate, BillOfMaterialLineCreate, WorkOrderCreate, WorkOrderIssue, WorkOrderReceipt,
+    UserRoleAssignment, RefreshRequest, LogoutRequest, ApprovalCreate, ApprovalDecision, ChangePasswordRequest, SendInvoiceEmailRequest, SmtpSettingCreate, ItemCreate, ItemUpdate, WarehouseCreate, BillOfMaterialCreate, BillOfMaterialLineCreate, WorkOrderCreate, WorkOrderIssue, WorkOrderReceipt,
     ProjectCreate, ProjectTaskCreate, ProjectMilestoneCreate,
     MaintenanceAssetCreate, MaintenanceWorkOrderCreate,
     LedgerConsolidationCreate, TreasuryAccountCreate, LandedCostCreate, TenantCreate, SsoSettingCreate
@@ -440,7 +439,7 @@ def create_price_list(data: PriceListCreate, db: Session = Depends(get_db), prin
 def list_price_lists(company_id: int, active_on: date | None = None, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
     require_company_access(principal, company_id)
     q = select(PriceList).where(PriceList.company_id == company_id)
-    if active_on: q = q.where(PriceList.active == True, PriceList.valid_from <= active_on, PriceList.valid_until >= active_on)
+    if active_on: q = q.where(PriceList.active.is_(True), PriceList.valid_from <= active_on, PriceList.valid_until >= active_on)
     return [{"id": x.id, "code": x.code, "name": x.name, "currency": x.currency,
              "valid_from": x.valid_from, "valid_until": x.valid_until, "active": x.active} for x in db.scalars(q.order_by(PriceList.code)).all()]
 @router.post("/sales-quotes")
@@ -1248,7 +1247,7 @@ def post_stock_transfer(transfer_id: int, db: Session = Depends(get_db), princip
             prepared.append((line, source, destination, source_after, destination_after, value))
         for line, source, destination, source_after, destination_after, value in prepared:
             source.on_hand_quantity=source_after; source.inventory_value=max(Decimal(source.inventory_value)-value,Decimal("0"))
-            old_dest_qty=Decimal(destination.on_hand_quantity); old_dest_val=Decimal(destination.inventory_value)
+            old_dest_val=Decimal(destination.inventory_value)
             destination.on_hand_quantity=destination_after; destination.inventory_value=old_dest_val+value
             destination.average_cost=((destination.inventory_value/destination.on_hand_quantity).quantize(Decimal("0.01")) if destination.on_hand_quantity else Decimal("0"))
             for movement_type, warehouse_id, signed in [("transfer_out",obj.source_warehouse_id,-Decimal(line.quantity)),("transfer_in",obj.destination_warehouse_id,Decimal(line.quantity))]:
@@ -1563,8 +1562,8 @@ def create_saved_report(data:SavedReportCreate,db:Session=Depends(get_db),princi
 @router.get("/reports/saved")
 def list_saved_reports(company_id:int,owner:str|None=None,db:Session=Depends(get_db), principal=Depends(require_permission("reports:view"))):
     require_company_access(principal, company_id)
-    q=select(SavedReport).where(SavedReport.company_id==company_id,SavedReport.active==True)
-    if owner:q=q.where((SavedReport.owner==owner)|(SavedReport.shared==True))
+    q=select(SavedReport).where(SavedReport.company_id==company_id,SavedReport.active.is_(True))
+    if owner:q=q.where((SavedReport.owner==owner)|(SavedReport.shared.is_(True)))
     return [{"id":x.id,"name":x.name,"report_type":x.report_type,"parameters":json.loads(x.parameters_json),"owner":x.owner,"shared":x.shared,"schedule_cron":x.schedule_cron,"next_run_at":x.next_run_at,"delivery_email":x.delivery_email} for x in db.scalars(q.order_by(SavedReport.name)).all()]
 
 
@@ -1726,7 +1725,8 @@ def create_attachment(company_id: int, entity_type: str, entity_id: str, filenam
 @router.get("/invoices/export.csv")
 def export_invoices_csv(company_id: int, db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
     require_company_access(principal, company_id)
-    import csv, io
+    import csv
+    import io
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["id", "number", "invoice_type", "party_id", "invoice_date", "due_date", "total_amount", "paid_amount", "status"])
@@ -1816,9 +1816,9 @@ def list_leads(company_id: int, db: Session = Depends(get_db),
 def create_lead(company_id: int, name: str, email: str | None = None, phone: str | None = None, source: str = "", owner: str = "system", db: Session = Depends(get_db),
                 principal=Depends(require_permission("sales:write"))):
     require_company_access(principal, company_id)
-    l = Lead(company_id=company_id, name=name, email=email, phone=phone, source=source, owner=owner)
-    db.add(l); db.commit(); db.refresh(l)
-    return l
+    lead = Lead(company_id=company_id, name=name, email=email, phone=phone, source=source, owner=owner)
+    db.add(lead); db.commit(); db.refresh(lead)
+    return lead
 
 @router.post("/leads/{lead_id}/convert")
 def convert_lead(lead_id: int, party_type: str = "customer", db: Session = Depends(get_db),
@@ -2125,7 +2125,7 @@ def _user_accessible_companies(db: Session, user: User):
         seen.add(cid)
         c = db.get(Company, cid)
         if c and c.active:
-            matched_user = db.scalar(select(User).where(User.company_id == cid, User.username == user.username, User.active == True))
+            matched_user = db.scalar(select(User).where(User.company_id == cid, User.username == user.username, User.active.is_(True)))
             if matched_user:
                 accessible.append(c)
     return accessible
@@ -2214,7 +2214,7 @@ def switch_company(data: SwitchCompanyRequest, request: Request, db: Session = D
     if not target or not target.active: raise HTTPException(404, 'Company not found or inactive')
     accessible_ids = {c.id for c in _user_accessible_companies(db, current_user)}
     if target.id not in accessible_ids: raise HTTPException(403, 'You do not have access to that company')
-    target_user = db.scalar(select(User).where(User.company_id == target.id, User.username == current_user.username, User.active == True))
+    target_user = db.scalar(select(User).where(User.company_id == target.id, User.username == current_user.username, User.active.is_(True)))
     if not target_user: raise HTTPException(403, 'No matching account in target company')
     permissions = permissions_for_user(db, target_user.id)
     # Switching company ends the previous company's session.
@@ -2943,7 +2943,6 @@ def export_invoice_pdf(invoice_id: int, db: Session = Depends(get_db), principal
     from reportlab.lib import colors
     from reportlab.lib.styles import getSampleStyleSheet
     from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
-    from reportlab.platypus import KeepInFrame
 
     buf = BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, rightMargin=18*mm, leftMargin=18*mm, topMargin=18*mm, bottomMargin=18*mm)
@@ -3009,7 +3008,8 @@ def send_invoice_email(invoice_id: int, data: SendInvoiceEmailRequest, db: Sessi
     if not inv: raise HTTPException(404, "Invoice not found")
     require_company_access(principal, inv.company_id)
     from app.core.config import settings
-    import smtplib, ssl
+    import smtplib
+    import ssl
     from email.mime.base import MIMEBase
     from email.mime.multipart import MIMEMultipart
     from email.mime.text import MIMEText
@@ -3160,14 +3160,15 @@ def export_invoice_einvoice(invoice_id: int, db: Session = Depends(get_db), prin
     require_company_access(principal, inv.company_id)
     party = db.get(Party, inv.party_id)
     company = db.get(Company, inv.company_id)
-    xe = lambda value: xml_escape("" if value is None else str(value))
+    def xe(value):
+        return xml_escape("" if value is None else str(value))
     currency = xe(inv.currency)
     lines = "".join(
-        f"<InvoiceLine><ID>{i+1}</ID><InvoicedQuantity unitCode=\"EA\">{xe(l.quantity)}</InvoicedQuantity>"
-        f"<cbc:Description>{xe(l.description)}</cbc:Description>"
-        f"<LineExtensionAmount currencyID=\"{currency}\">{xe(l.net_amount)}</LineExtensionAmount>"
-        f"<TaxTotal><TaxAmount currencyID=\"{currency}\">{xe(l.tax_amount)}</TaxAmount></TaxTotal></InvoiceLine>"
-        for i, l in enumerate(inv.lines))
+        f"<InvoiceLine><ID>{i+1}</ID><InvoicedQuantity unitCode=\"EA\">{xe(line.quantity)}</InvoicedQuantity>"
+        f"<cbc:Description>{xe(line.description)}</cbc:Description>"
+        f"<LineExtensionAmount currencyID=\"{currency}\">{xe(line.net_amount)}</LineExtensionAmount>"
+        f"<TaxTotal><TaxAmount currencyID=\"{currency}\">{xe(line.tax_amount)}</TaxAmount></TaxTotal></InvoiceLine>"
+        for i, line in enumerate(inv.lines))
     xml = (f"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
            f"<Invoice xmlns=\"urn:oasis:names:specification:ubl:schema:xsd:Invoice-2\" xmlns:cac=\"urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2\" xmlns:cbc=\"urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2\">"
            f"<cbc:CustomizationID>urn:peaops:einvoice:1.0</cbc:CustomizationID>"
@@ -3285,7 +3286,6 @@ def send_quote_email(quote_id: int, data: SendInvoiceEmailRequest, db: Session =
     info = _document_pdf_response(db, 'sales_quote', quote_id, principal)
     body = data.body or f"Please find attached quote {info['obj'].number}.\nTotal: {info['obj'].currency} {info['obj'].total_amount}\nValid until: {info['obj'].valid_until}\n\nRegards"
     subj = data.subject or f"Sales Quote {info['obj'].number} from PeaOps ERP"
-    from app.services.email_sender import send_email
     return send_email(db, info['company'].name, info['obj'].number, 'Quote', data.to_email, subj, body, info['buf'].getvalue(), info['file_name'])
 
 @router.post("/sales-orders/{order_id}/send-email")
@@ -3293,7 +3293,6 @@ def send_order_email(order_id: int, data: SendInvoiceEmailRequest, db: Session =
     info = _document_pdf_response(db, 'sales_order', order_id, principal)
     body = data.body or f"Please find attached sales order {info['obj'].number}.\nTotal: {info['obj'].currency} {info['obj'].total_amount}\n\nRegards"
     subj = data.subject or f"Sales Order {info['obj'].number}"
-    from app.services.email_sender import send_email
     return send_email(db, info['company'].name, info['obj'].number, 'Sales Order', data.to_email, subj, body, info['buf'].getvalue(), info['file_name'])
 
 @router.post("/purchase-orders/{order_id}/send-email")
@@ -3301,7 +3300,6 @@ def send_po_email(order_id: int, data: SendInvoiceEmailRequest, db: Session = De
     info = _document_pdf_response(db, 'purchase_order', order_id, principal)
     body = data.body or f"Please find attached purchase order {info['obj'].number}.\nTotal: {info['obj'].currency} {info['obj'].total_amount}\nPromised: {info['obj'].promised_date}\n\nRegards"
     subj = data.subject or f"Purchase Order {info['obj'].number}"
-    from app.services.email_sender import send_email
     return send_email(db, info['company'].name, info['obj'].number, 'Purchase Order', data.to_email, subj, body, info['buf'].getvalue(), info['file_name'])
 
 @router.get("/landed-costs")

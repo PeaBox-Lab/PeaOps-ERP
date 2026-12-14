@@ -6,14 +6,14 @@ All generated journals carry source metadata, are linked idempotently through
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Literal
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select, func
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -534,7 +534,8 @@ def _reconciliation_summary(db: Session, recon: BankReconciliation) -> dict:
         BankStatementLine.company_id == recon.company_id, BankStatementLine.reconciliation_id == recon.id)).all()
     matched = [line for line in lines if line.status == "matched"]
     unmatched = [line for line in lines if line.status != "matched"]
-    signed = lambda line: _money(line.amount) * (1 if line.direction == "credit" else -1)
+    def signed(line):
+        return _money(line.amount) * (1 if line.direction == "credit" else -1)
     statement_movement = sum((signed(line) for line in lines), ZERO)
     expected = _money(Decimal(recon.closing_balance) - Decimal(recon.opening_balance))
     ageing = {"0-7": 0, "8-30": 0, "31-60": 0, "60+": 0}

@@ -10,8 +10,8 @@ import app.services.gst_client as gst_client
 from app.core.config import settings
 from app.core.db import SessionLocal
 from app.domain.models import (
-    Account, BankAccount, Company, EWayBillRecord, Invoice, JournalEntry, Party,
-    Payment, PostingProfile, Role, RolePermission, SalesDelivery, SalesOrder,
+    Account, BankAccount, Company, EWayBillRecord, JournalEntry, Party,
+    PostingProfile, Role, RolePermission, SalesDelivery, SalesOrder,
     TdsRate, User, UserRole, Warehouse,
 )
 from app.main import app

@@ -14,3 +14,6 @@ deployment/server/certs/
 frontend/test-results/
 *.dump
 *.dump.enc
+
+# Agent SDLC handoff artifacts (see docs/operations/AGENT_SDLC.md)
+.sdlc/

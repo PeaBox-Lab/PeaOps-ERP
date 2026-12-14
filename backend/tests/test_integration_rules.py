@@ -1,5 +1,4 @@
 
-from datetime import date
 from decimal import Decimal
 import pytest
 from app.domain.integration_rules import require_idempotency_key,validate_delivery_quantities,three_way_match,journal_totals,sales_journal,purchase_journal
