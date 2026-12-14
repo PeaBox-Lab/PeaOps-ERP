@@ -126,7 +126,7 @@ def test_payroll_import_posts_mapped_journal_and_replays(monkeypatch):
         assert {line.account_id: line.debit for line in entry.lines if line.debit} == {
             accounts["7000"]: 100000, accounts["7100"]: 5000,
         }
-        assert sum((line.credit for line in entry.lines if line.account_id == accounts["2000"])) == 20000
+        assert sum(line.credit for line in entry.lines if line.account_id == accounts["2000"]) == 20000
 
     second = _import(company_id, headers, run, export)
     assert second.status_code == 200, second.text
@@ -282,8 +282,8 @@ def test_expense_claim_import_posts_clearing_journal_and_replays():
         entry = db.get(JournalEntry, journal_id)
         assert entry.source_type == "peawork_expense_claim"
         assert entry.source_id == "42"
-        assert sum((line.debit for line in entry.lines if line.account_id == accounts["7300"])) == 1250
-        assert sum((line.credit for line in entry.lines if line.account_id == accounts["9000"])) == 1250
+        assert sum(line.debit for line in entry.lines if line.account_id == accounts["7300"]) == 1250
+        assert sum(line.credit for line in entry.lines if line.account_id == accounts["9000"]) == 1250
 
     replay = _import_claim(company_id, headers, claim)
     assert replay.status_code == 200, replay.text

@@ -12,6 +12,7 @@ call :func:`run_due_reports` directly with a controlled ``now``. With
 Redis lease (see ``_scheduler_tick``) so the scheduler can be enabled on
 every replica safely.
 """
+import contextlib
 import json
 import threading
 import time
@@ -47,10 +48,9 @@ def acquire_scheduler_lease(client, token: str, ttl_seconds: int) -> bool:
 
 
 def release_scheduler_lease(client, token: str) -> None:
-    try:
+    # Best-effort: lease expiry is the backstop if the release call fails.
+    with contextlib.suppress(Exception):
         client.eval(_RELEASE_SCRIPT, 1, LOCK_KEY, token)
-    except Exception:  # noqa: BLE001 - lease expiry is the backstop
-        pass
 
 
 def run_due_reports(db: Session, now: datetime) -> list[ReportRun]:

@@ -1,6 +1,15 @@
 
 # Changelog
 
+## Unreleased — Lint gates adopted from AGENTS.md (ruff + oxlint)
+### Added
+- **Backend `ruff` gate** (`backend/ruff.toml`): correctness rules E4/E7/E9/F plus modernization UP, simplification SIM, comprehension C4 and PIE, with E701/E702 excluded (documented: the compact one-line house style is a separate reformat decision) and one per-file ignore for the frozen v0.8.0 baseline snapshot. 1,500+ findings triaged: unused imports/variables removed, imports split, `== True` → `.is_(True)`, lambdas → `def`, ambiguous names renamed, nested ifs collapsed, `contextlib.suppress` for best-effort lease release, `StrEnum` for status enums, duplicate `SmtpSettingCreate` fields removed, UTC constant modernized, and two migration table-existence checks simplified.
+- **Frontend `oxlint` gate** (`npm run lint`, `--deny-warnings`): 3 findings fixed. ESLint is deliberately deferred because `typescript-eslint` does not yet support the project's TypeScript 7 (peer `<6.1.0`) and forcing peers is not acceptable.
+- Lint steps added to CI (`build-test.yml` backend/frontend jobs), `scripts/check.sh`, and `repository_check.py`; `AGENTS.md` adopted at the repo root with `.sdlc/` handoff artifacts gitignored (mapping documented in `docs/operations/AGENT_SDLC.md`).
+
+### Verification
+`ruff check backend` clean, `npm run lint` clean, `tsc`/build clean, backend **263 passed + 1 skipped**, Playwright **11/11**, `repository_check` OK, MANIFEST regenerated.
+
 ## Unreleased — Dependency security fixes (from full verification pass)
 ### Fixed
 - **Vulnerable locked dependencies**: `cryptography` 46.0.7 → **50.0.2** (PYSEC-2026-3552/3553/3554, GHSA-537c-gmf6-5ccf) and `pytest` 8.4.2 → **9.2.0** (PYSEC-2026-1845). Pins raised (`cryptography>=50,<51`, `pytest>=9,<10`), both hashed lockfiles regenerated (with the uvloop re-patch), fresh-venv `--require-hashes` installs verified, `pip-audit` now reports **no known vulnerabilities**.

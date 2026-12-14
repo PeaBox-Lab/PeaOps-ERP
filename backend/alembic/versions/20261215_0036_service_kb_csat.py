@@ -13,7 +13,7 @@ depends_on = None
 
 
 def _table_exists(name: str) -> bool:
-    return name in {t for t in sa.inspect(op.get_bind()).get_table_names()}
+    return name in set(sa.inspect(op.get_bind()).get_table_names())
 
 
 def upgrade() -> None:

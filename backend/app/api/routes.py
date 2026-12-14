@@ -946,9 +946,7 @@ def record_inventory_movement(db: Session, *, company_id: int, item_id: int, war
             InventoryLot.warehouse_id == warehouse_id,
             InventoryLot.remaining_quantity > 0).order_by(InventoryLot.id)).all()
     try:
-        if costing != "fifo":
-            validate_tracking(tracking, quantity, lot_number, serial_number)
-        elif tracking == "serial":
+        if costing != "fifo" or tracking == "serial":
             validate_tracking(tracking, quantity, lot_number, serial_number)
         new_on_hand = apply_movement(balance.on_hand_quantity, movement_type, quantity, allow_negative)
         if movement_type in {"opening", "receipt", "adjustment_in"}:
@@ -1953,13 +1951,12 @@ def login(data:LoginRequest,db:Session=Depends(get_db)):
         except Exception:
             db.rollback()
         raise HTTPException(401,"Invalid credentials or account unavailable")
-    if user.mfa_enabled:
-        if not data.mfa_code or not user.mfa_secret or not verify_totp(decrypt_secret(user.mfa_secret), data.mfa_code):
-            # Failed MFA attempts count toward the same lockout as bad passwords.
-            user.failed_login_count+=1
-            if user.failed_login_count>=5:user.locked_until=now+timedelta(minutes=15)
-            db.add(SecurityEvent(company_id=user.company_id,event_type="login",username=user.username,outcome="denied",details="mfa_failed"));db.commit()
-            raise HTTPException(401,"MFA code required" if not data.mfa_code else "Invalid MFA code")
+    if user.mfa_enabled and (not data.mfa_code or not user.mfa_secret or not verify_totp(decrypt_secret(user.mfa_secret), data.mfa_code)):
+        # Failed MFA attempts count toward the same lockout as bad passwords.
+        user.failed_login_count+=1
+        if user.failed_login_count>=5:user.locked_until=now+timedelta(minutes=15)
+        db.add(SecurityEvent(company_id=user.company_id,event_type="login",username=user.username,outcome="denied",details="mfa_failed"));db.commit()
+        raise HTTPException(401,"MFA code required" if not data.mfa_code else "Invalid MFA code")
     user.failed_login_count=0;user.locked_until=None;user.last_login_at=now
     permissions=permissions_for_user(db,user.id)
     token=create_access_token(str(user.id),user.company_id,permissions,settings.secret_key,settings.access_token_minutes*60)

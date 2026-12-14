@@ -37,7 +37,7 @@ def verify_password(password:str,encoded:str):
 
 
 def normalize_permissions(values:list[str]):
-    normalized=sorted(set(x.strip().lower() for x in values if x and x.strip()))
+    normalized=sorted({x.strip().lower() for x in values if x and x.strip()})
     if any(' ' in x for x in normalized):raise ValueError('Permissions cannot contain spaces')
     return normalized
 

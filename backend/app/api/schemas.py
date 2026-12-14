@@ -441,8 +441,6 @@ class SmtpSettingCreate(BaseModel):
     from_address: str = ""
     use_tls: bool = True
     active: bool = False
-    use_tls: bool = True
-    active: bool = False
 
 
 class ApprovalCreate(BaseModel):

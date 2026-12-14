@@ -2,7 +2,7 @@
 from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
-from enum import Enum
+from enum import StrEnum
 import sqlalchemy as sa
 from sqlalchemy import String, Date, DateTime, ForeignKey, Numeric, Boolean, Text, Index, UniqueConstraint, Integer
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -10,11 +10,11 @@ from app.core.db import Base
 from app.core.timeutil import utcnow
 from app.domain.rules import validate_journal, calculate_invoice, allocate_balance, ageing_bucket as resolve_ageing_bucket, issue_number
 MONEY_ZERO = Decimal("0.00")
-class EntryStatus(str, Enum):
+class EntryStatus(StrEnum):
     DRAFT = "draft"
     POSTED = "posted"
     REVERSED = "reversed"
-class InvoiceStatus(str, Enum):
+class InvoiceStatus(StrEnum):
     DRAFT = "draft"
     OPEN = "open"
     PARTIALLY_PAID = "partially_paid"
@@ -38,8 +38,8 @@ class Group(Base):
     name: Mapped[str] = mapped_column(String(160), unique=True, index=True)
     description: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-    companies: Mapped[list["GroupCompany"]] = relationship("GroupCompany", back_populates="group", cascade="all, delete-orphan")
-    members: Mapped[list["GroupMember"]] = relationship("GroupMember", back_populates="group", cascade="all, delete-orphan")
+    companies: Mapped[list[GroupCompany]] = relationship("GroupCompany", back_populates="group", cascade="all, delete-orphan")
+    members: Mapped[list[GroupMember]] = relationship("GroupMember", back_populates="group", cascade="all, delete-orphan")
 
 class GroupCompany(Base):
     __tablename__ = "group_companies"
@@ -1550,7 +1550,7 @@ class ServiceTicket(Base):
     closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
-    comments: Mapped[list["ServiceTicketComment"]] = relationship(
+    comments: Mapped[list[ServiceTicketComment]] = relationship(
         back_populates="ticket", cascade="all, delete-orphan")
 
 
@@ -1562,7 +1562,7 @@ class ServiceTicketComment(Base):
     body: Mapped[str] = mapped_column(Text)
     internal: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-    ticket: Mapped["ServiceTicket"] = relationship(back_populates="comments")
+    ticket: Mapped[ServiceTicket] = relationship(back_populates="comments")
 
 
 class KnowledgeArticle(Base):
