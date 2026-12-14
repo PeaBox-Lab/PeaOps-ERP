@@ -34,7 +34,7 @@ jobs:
       - name: Install dependencies
         run: pip install --require-hashes -r backend/requirements.lock
       - name: Run pip-audit
-        run: pip-audit -r backend/requirements.lock --quiet
+        run: pip-audit -r backend/requirements.lock
 
   npm-audit:
     runs-on: ubuntu-latest

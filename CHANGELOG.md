@@ -1,6 +1,14 @@
 
 # Changelog
 
+## Unreleased — Dependency security fixes (from full verification pass)
+### Fixed
+- **Vulnerable locked dependencies**: `cryptography` 46.0.7 → **50.0.2** (PYSEC-2026-3552/3553/3554, GHSA-537c-gmf6-5ccf) and `pytest` 8.4.2 → **9.2.0** (PYSEC-2026-1845). Pins raised (`cryptography>=50,<51`, `pytest>=9,<10`), both hashed lockfiles regenerated (with the uvloop re-patch), fresh-venv `--require-hashes` installs verified, `pip-audit` now reports **no known vulnerabilities**.
+- **CI security job would have failed on flag parsing**: `pip-audit --quiet` is not a valid flag in pip-audit 2.10.1 — removed.
+
+### Verification pass (all gates replicated locally, 2026-12-15)
+Fresh-venv lock installs (full + runtime), full backend suite under the new deps (**263 passed + 1 skipped**), bandit clean (`backend/app` + deployment scripts), pip-audit clean, fresh PostgreSQL 16 migration chain (upgrade → downgrade −1 → upgrade, single head `_0036`, structural parity gate passes), backend + frontend Docker image builds, frontend `tsc`/build, live Playwright 11/11, k6 script syntax, all compose overlays (prod/monitoring/PITR) validate, workflow YAML parses, `repository_check.py` clean.
+
 ## Unreleased — Service-desk knowledge base + CSAT
 ### Added
 - **Knowledge base** (`knowledge_articles`, migration `_0036`): draft/published articles with category, author and a view counter. Readers (`data:view`) see published articles only (search/category filters); drafts are writer-only (403 on list-by-status, 404 on direct read); create/patch/delete require `data:write`, all company-scoped and audit-logged.
