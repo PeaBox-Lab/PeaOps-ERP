@@ -17,7 +17,7 @@ def test_strong_password_is_valid():assert validate_password('Strong-Password-20
 def test_weak_password_rejected(password):
  with pytest.raises(ValueError, match='Password'):validate_password(password)
 def test_password_hash_and_verify():
- encoded=hash_password('Strong-Password-2026',b'0123456789abcdef');assert encoded.startswith('pbkdf2_sha256$310000$');assert verify_password('Strong-Password-2026',encoded);assert not verify_password('Wrong-Password-2026',encoded)
+ encoded=hash_password('Strong-Password-2026',b'0123456789abcdef');assert encoded.startswith('pbkdf2_sha256$310000$');assert verify_password('Strong-Password-2026',encoded);assert not verify_password('Wrong-Password-2026',encoded);assert not verify_password('Strong-Password-2026','md5$1000$c2FsdA==$ZGlnZXN0')
 def test_permission_normalization():assert normalize_permissions(['Finance:Post','finance:post',' reports:view '])==['finance:post','reports:view']
 def test_explicit_permission():assert authorize({'finance:post'},'finance:post') is True
 def test_domain_wildcard_permission():assert authorize({'finance:*'},'finance:post') is True

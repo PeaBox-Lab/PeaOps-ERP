@@ -30,10 +30,11 @@ def hash_password(password:str,salt:bytes|None=None):
 
 def verify_password(password:str,encoded:str):
     try:
-        algorithm,iterations,salt,digest=encoded.split('$');assert algorithm=='pbkdf2_sha256'
+        algorithm,iterations,salt,digest=encoded.split('$')
+        if algorithm!='pbkdf2_sha256':return False
         actual=hashlib.pbkdf2_hmac('sha256',password.encode(),base64.urlsafe_b64decode(salt),int(iterations))
         return hmac.compare_digest(actual,base64.urlsafe_b64decode(digest))
-    except (ValueError,AssertionError):return False
+    except (ValueError,TypeError):return False
 
 
 def normalize_permissions(values:list[str]):

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — Lint group S enabled (bandit-style security checks)
+### Changed
+- Enabled ruff `S` (rule set now E4/E7/E9/F/B/UP/SIM/C4/PIE/RUF/T20/I/N/A/ARG/DTZ/PT/S), which surfaced three real app issues now fixed: `verify_password` relied on an `assert` (stripped under `python -O`) for the algorithm check — replaced with an explicit early `False` (and the exception tuple narrowed to `ValueError`/`TypeError`); the tenant middleware swallowed every exception while peeking at request bodies — now only non-JSON body errors are absorbed (with a comment), so unexpected failures surface; the hardened fake-body path is unchanged for valid JSON. Documented per-file ignores cover tests (asserts are the point, fixture passwords are test data, one test parses XML it just generated) and `app/core/config.py` (development-only `secret_key` default rejected by production startup, plus public issuer/audience identifiers that merely match the heuristic name pattern).
+- Added a regression assertion that `verify_password` rejects non-PBKDF2 encoded hashes.
+
+### Verification
+`ruff check backend` clean; backend **265 passed + 1 skipped** (security/hardening modules re-run after the change).
+
 ## Unreleased — Lint group PT enabled (pytest style)
 ### Changed
 - Enabled ruff `PT` (rule set now E4/E7/E9/F/B/UP/SIM/C4/PIE/RUF/T20/I/N/A/ARG/DTZ/PT). Composite assertions split into one assertion per fact (60 sites), `pytest.raises` calls now pin the expected message via `match=` (password validation, cron parsing, PeaWork base-URL rejection) instead of accepting any `ValueError`, and the `/peawork/connections/test` route function is renamed (`check_connection`) so pytest-style rules no longer mistake a route for a test.

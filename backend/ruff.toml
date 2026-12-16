@@ -13,7 +13,7 @@ target-version = "py312"
 line-length = 120
 
 [lint]
-select = ["E4", "E7", "E9", "F", "B", "UP", "SIM", "C4", "PIE", "RUF", "T20", "I", "N", "A", "ARG", "DTZ", "PT"]
+select = ["E4", "E7", "E9", "F", "B", "UP", "SIM", "C4", "PIE", "RUF", "T20", "I", "N", "A", "ARG", "DTZ", "PT", "S"]
 ignore = [
     "E701", # multiple statements on one line (colon) -- see header
     "E702", # multiple statements on one line (semicolon) -- see header
@@ -50,4 +50,10 @@ extend-immutable-calls = [
 # app/core/timeutil.py), so tests construct naive values deliberately and
 # relative fixture dates use the same local business date the app does.
 # The app-side helpers are the ones DTZ protects (app code has no ignore).
-"tests/*" = ["DTZ001", "DTZ003", "DTZ005", "DTZ011"]
+# Asserts are how tests express expectations; fixture passwords are test data;
+# the one XML parse reads XML the test itself just generated.
+"tests/*" = ["DTZ001", "DTZ003", "DTZ005", "DTZ011", "S101", "S105", "S314"]
+# Settings defaults are not credentials: "change-me" is a development default
+# that production startup rejects (app/core/runtime.py), and the token issuer /
+# audience defaults are public identifiers, not secrets.
+"app/core/config.py" = ["S105"]

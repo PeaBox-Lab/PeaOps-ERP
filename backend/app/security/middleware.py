@@ -50,8 +50,9 @@ async def authorization_policy(request: Request, call_next):
                     body_cid = body.get('company_id')
                     if body_cid is not None and str(body_cid) != token_company:
                         return JSONResponse(status_code=403, content={'detail': 'Cross-company access denied'})
-        except Exception:
-            pass
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            # Non-JSON body (form, multipart, empty): no company_id to cross-check.
+            body = None
 
     request.state.principal = principal
     return await call_next(request)
