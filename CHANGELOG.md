@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — Lint group DTZ enabled (timezone-aware datetimes)
+### Changed
+- Enabled ruff `DTZ` (rule set now E4/E7/E9/F/B/UP/SIM/C4/PIE/RUF/T20/I/N/A/ARG/DTZ). App code no longer calls `date.today()` implicitly: a new `app.core.timeutil.business_date()` (local business date via an aware clock) replaces all 14 call sites and the `default_factory` references, so document, expiry and inventory dates keep their operator-timezone semantics explicitly. Tests construct naive datetimes deliberately (the schema stores naive UTC), so the test tree has a documented per-file ignore for DTZ001/003/005/011; the frozen v0.8.0 baseline snapshot keeps its verbatim `utcnow()` via the same mechanism. New `tests/test_timeutil.py` covers `utcnow` (naive UTC) and `business_date` (local calendar date).
+
+### Verification
+`ruff check backend` clean; backend **265 passed + 1 skipped**.
+
 ## Unreleased — Lint groups extended: A (builtin shadowing) + ARG (unused arguments)
 ### Changed
 - Enabled ruff `A` and `ARG` (rule set now E4/E7/E9/F/B/UP/SIM/C4/PIE/RUF/T20/I/N/A/ARG). Renamed `credits` → `credit_lines` / `credit_total` and `reversed` → `reversal_response` (builtin shadowing), marked framework/interface parameters as intentionally unused (`_principal` on permission-only FastAPI dependencies, `_db` on `_record_view`, `_company_name`/`_doc_number`/`_document_type` on `send_email`, `_connection`/`_path`/`_host`/`_proto` on fetch and socket fakes), removed the dead `cron` parameter from the scheduler test helper, and swapped fixture-only pytest parameters for `@pytest.mark.usefixtures`. The FakeRedis stand-in now records `ex` TTLs (asserted in the lease test) instead of silently dropping them, and the GST httpx fakes absorb extra keyword arguments via `**_kwargs`.

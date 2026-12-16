@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.api.finance_routes import _post_source_journal, post_invoice_gl, post_payment_gl
 from app.core.config import settings
 from app.core.db import get_db
-from app.core.timeutil import utcnow
+from app.core.timeutil import business_date, utcnow
 from app.domain.models import (
     Account,
     ApprovalRecord,
@@ -531,7 +531,7 @@ def allocate_payment(payment_id: int, data: AllocationCreate, db: Session = Depe
     db.commit(); db.refresh(payment); db.refresh(invoice)
     return {"payment_id": payment.id, "invoice_id": invoice.id, "allocated": str(data.amount), "payment_unallocated": str(payment.unallocated_amount), "invoice_outstanding": str(invoice.outstanding), "invoice_status": invoice.status}
 @router.get("/ageing")
-def ageing(company_id: int, invoice_type: str = Query(pattern="^(ar|ap)$"), as_of: date = Query(default_factory=date.today), db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
+def ageing(company_id: int, invoice_type: str = Query(pattern="^(ar|ap)$"), as_of: date = Query(default_factory=business_date), db: Session = Depends(get_db), principal=Depends(require_permission("data:view"))):
     require_company_access(principal, company_id)
     q = select(Invoice).where(Invoice.company_id == company_id, Invoice.invoice_type == invoice_type, Invoice.status.in_(["open", "partially_paid"]))
     buckets = {"current": Decimal("0"), "1-30": Decimal("0"), "31-60": Decimal("0"), "61-90": Decimal("0"), "90+": Decimal("0")}
@@ -682,7 +682,7 @@ def invoice_sales_order(order_id: int, db: Session = Depends(get_db), principal=
     if order.status != "confirmed": raise HTTPException(409, "Only confirmed sales orders may be invoiced")
     number = next_number(db, order.company_id, "ar_invoice")
     invoice = Invoice(company_id=order.company_id, party_id=order.customer_id, invoice_type="ar", number=number,
-                      invoice_date=date.today(), due_date=date.today(), currency=order.currency,
+                      invoice_date=business_date(), due_date=business_date(), currency=order.currency,
                       description=f"Sales order {order.number}")
     invoice.lines = [InvoiceLine(description=x.description, quantity=x.quantity,
                                  unit_price=(Decimal(x.unit_price) * (Decimal('100') - Decimal(x.discount_percent)) / Decimal('100')),
@@ -1191,7 +1191,7 @@ def list_inventory_lots(company_id: int, item_id: int | None = None, warehouse_i
     if warehouse_id: q = q.where(InventoryLot.warehouse_id == warehouse_id)
     if expiring_within_days is not None:
         q = q.where(InventoryLot.expiry_date.isnot(None),
-                    InventoryLot.expiry_date <= date.today() + timedelta(days=expiring_within_days))
+                    InventoryLot.expiry_date <= business_date() + timedelta(days=expiring_within_days))
     rows = []
     for lot in db.scalars(q.order_by(InventoryLot.expiry_date, InventoryLot.id)).all():
         rows.append({"id": lot.id, "item_id": lot.item_id, "warehouse_id": lot.warehouse_id,
@@ -1199,7 +1199,7 @@ def list_inventory_lots(company_id: int, item_id: int | None = None, warehouse_i
                      "remaining_quantity": str(lot.remaining_quantity), "unit_cost": str(lot.unit_cost),
                      "value": str((Decimal(lot.remaining_quantity) * Decimal(lot.unit_cost)).quantize(Decimal("0.01"))),
                      "expiry_date": lot.expiry_date,
-                     "days_to_expiry": (lot.expiry_date - date.today()).days if lot.expiry_date else None})
+                     "days_to_expiry": (lot.expiry_date - business_date()).days if lot.expiry_date else None})
     return rows
 
 
@@ -1721,7 +1721,7 @@ def execute_report(db: Session, company_id: int, report_type: str, parameters: d
     elif report_type == "balance_sheet":
         result = report_balance_sheet(company_id, db, principal)
     elif report_type in {"ar_ageing", "ap_ageing"}:
-        as_of = date.today()
+        as_of = business_date()
         if parameters.get("as_of"):
             try: as_of = date.fromisoformat(str(parameters["as_of"]))
             except ValueError as exc: raise HTTPException(400, "as_of must be an ISO date") from exc
@@ -2306,7 +2306,7 @@ def provision_company(data: ProvisionCompanyRequest, db: Session = Depends(get_d
     db.add(PostingProfile(company_id=c.id, profile_type="sales", receivable_account_id=account_ids["1100"], revenue_account_id=account_ids["4000"], sales_returns_account_id=account_ids["4100"], inventory_account_id=account_ids["1200"], cogs_account_id=account_ids["5000"], asset_account_id=account_ids["1500"], accumulated_depreciation_account_id=account_ids["1550"], depreciation_expense_account_id=account_ids["7000"], clearing_account_id=account_ids["9000"], fx_gain_account_id=account_ids["8100"], fx_loss_account_id=account_ids["8200"]))
     db.add(PostingProfile(company_id=c.id, profile_type="procurement", payable_account_id=account_ids["2000"], inventory_account_id=account_ids["1200"], expense_account_id=account_ids["6000"], clearing_account_id=account_ids["9000"], asset_account_id=account_ids["1500"], accumulated_depreciation_account_id=account_ids["1550"], depreciation_expense_account_id=account_ids["7000"], fx_gain_account_id=account_ids["8100"], fx_loss_account_id=account_ids["8200"]))
     # Fiscal periods: close previous month, current open, next open
-    today = date.today()
+    today = business_date()
     def _add_months(d: date, months: int) -> date:
         m = d.month + months
         y = d.year + (m - 1) // 12
@@ -2688,7 +2688,7 @@ def void_goods_receipt(receipt_id: int, db: Session = Depends(get_db), principal
         balance.average_cost = ((Decimal(balance.inventory_value) / Decimal(balance.on_hand_quantity)).quantize(Decimal("0.01"))
                                 if balance.on_hand_quantity else Decimal("0"))
         db.add(InventoryMovement(company_id=receipt.company_id, item_id=item_id, warehouse_id=warehouse_id,
-                                 movement_type="receipt_void", movement_date=date.today(), quantity=qty,
+                                 movement_type="receipt_void", movement_date=business_date(), quantity=qty,
                                  signed_quantity=-qty, unit_cost=unit_cost, movement_value=val,
                                  reference_type="goods_receipt_void", reference_id=str(receipt.id),
                                  notes=f"Void goods receipt {receipt.number}"))
@@ -2734,7 +2734,7 @@ def void_sales_delivery(delivery_id: int, db: Session = Depends(get_db), princip
                                 if balance.on_hand_quantity else Decimal("0"))
         db.add(InventoryMovement(company_id=delivery.company_id, item_id=movement.item_id,
                                  warehouse_id=movement.warehouse_id, movement_type="receipt",
-                                 movement_date=date.today(), quantity=qty, signed_quantity=qty,
+                                 movement_date=business_date(), quantity=qty, signed_quantity=qty,
                                  unit_cost=movement.unit_cost, movement_value=val,
                                  reference_type="sales_delivery_void", reference_id=str(delivery.id),
                                  notes=f"Void sales delivery {delivery.number}"))
@@ -2791,7 +2791,7 @@ def issue_work_order_components(work_order_id: int, data: WorkOrderIssue, db: Se
         total += value
         issued.append({"item_id": item_id, "quantity": str(quantity), "value": str(value)})
         db.add(InventoryMovement(company_id=wo.company_id, item_id=item_id, warehouse_id=data.warehouse_id,
-                                 movement_type="issue", movement_date=date.today(), quantity=quantity,
+                                 movement_type="issue", movement_date=business_date(), quantity=quantity,
                                  signed_quantity=-quantity, unit_cost=balance.average_cost, movement_value=value,
                                  reference_type="work_order", reference_id=str(wo.id),
                                  notes=data.notes or f"Components for work order {wo.number}"))
@@ -2804,7 +2804,7 @@ def issue_work_order_components(work_order_id: int, data: WorkOrderIssue, db: Se
         first_movement_id = db.scalars(select(InventoryMovement.id).where(
             InventoryMovement.company_id == wo.company_id, InventoryMovement.reference_type == "work_order",
             InventoryMovement.reference_id == str(wo.id)).order_by(InventoryMovement.id)).first()
-        entry = _post_source_journal(db, wo.company_id, date.today(), f"WIP-{wo.number[:48]}",
+        entry = _post_source_journal(db, wo.company_id, business_date(), f"WIP-{wo.number[:48]}",
                                      f"Components issued to work order {wo.number}",
                                      [(profile.clearing_account_id, total, wo.number)],
                                      [(profile.inventory_account_id, total, wo.number)],
@@ -2831,7 +2831,7 @@ def receive_work_order(work_order_id: int, data: WorkOrderReceipt, db: Session =
     if quantity <= 0: raise HTTPException(409, "Work order quantity must be greater than zero")
     unit_cost = (wip / quantity).quantize(Decimal("0.01"))
     record_inventory_movement(db, company_id=wo.company_id, item_id=bom.item_id, warehouse_id=data.warehouse_id,
-                              movement_type="receipt", movement_date=date.today(), quantity=quantity,
+                              movement_type="receipt", movement_date=business_date(), quantity=quantity,
                               unit_cost=unit_cost, reference_type="work_order", reference_id=str(wo.id),
                               notes=data.notes or f"Finished goods for work order {wo.number}",
                               actor=str(principal["sub"]))
@@ -2852,14 +2852,14 @@ def receive_work_order(work_order_id: int, data: WorkOrderReceipt, db: Session =
     elif cost_variance < 0:
         debits.append((profile.clearing_account_id, -cost_variance, wo.number))
         credit_lines.append((profile.expense_account_id, -cost_variance, wo.number))
-    entry = _post_source_journal(db, wo.company_id, date.today(), f"WOP-{wo.number[:48]}",
+    entry = _post_source_journal(db, wo.company_id, business_date(), f"WOP-{wo.number[:48]}",
                                  f"Finished goods receipt {wo.number}", debits, credit_lines,
                                  source_type="work_order_receipt", source_id=str(wo.id),
                                  actor=str(principal["sub"]))
     if entry is None: raise HTTPException(409, "Work order receipt was already posted")
     wo.wip_cost = Decimal("0")
     wo.status = "completed"
-    wo.completed_date = date.today()
+    wo.completed_date = business_date()
     audit(db, "receipt", "work_order", wo.id, f"unit_cost={unit_cost}; variance={cost_variance}",
           actor=str(principal["sub"]), company_id=wo.company_id)
     db.commit(); db.refresh(wo)

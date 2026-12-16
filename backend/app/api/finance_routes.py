@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.api.tenant import entity_for_company, require_company_access, validate_account_ids
 from app.core.db import get_db
-from app.core.timeutil import utcnow
+from app.core.timeutil import business_date, utcnow
 from app.domain.models import (
     Account,
     AuditEvent,
@@ -104,7 +104,7 @@ class NoteIn(BaseModel):
     source_invoice_id: int | None = None
     note_type: Literal["credit", "debit"]
     number: str | None = None
-    note_date: date = Field(default_factory=date.today)
+    note_date: date = Field(default_factory=business_date)
     amount: Decimal = Field(gt=0)
     reason: str = ""
 
@@ -144,7 +144,7 @@ class CapitalizeIn(BaseModel):
 
 class DepreciateIn(BaseModel):
     months: int = Field(default=1, ge=1, le=600)
-    depreciation_date: date = Field(default_factory=date.today)
+    depreciation_date: date = Field(default_factory=business_date)
     expense_account_id: int | None = None
     accumulated_account_id: int | None = None
 
@@ -158,7 +158,7 @@ class DisposeIn(BaseModel):
 
 
 class ReverseIn(BaseModel):
-    reversal_date: date = Field(default_factory=date.today)
+    reversal_date: date = Field(default_factory=business_date)
 
 
 # ---------------------------------------------------------------------------
@@ -846,7 +846,7 @@ def post_payment_gl(db: Session, payment: Payment, actor: str = "system") -> Jou
 def sync_subledger(data: SyncIn, db: Session = Depends(get_db),
                    principal=Depends(require_permission("finance:post"))):
     require_company_access(principal, data.company_id)
-    as_of = data.as_of or date.today()
+    as_of = data.as_of or business_date()
     posted, skipped = [], []
     sales_profile = _profile(db, data.company_id, "sales")
     procurement_profile = _profile(db, data.company_id, "procurement")
