@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — Lint group PT enabled (pytest style)
+### Changed
+- Enabled ruff `PT` (rule set now E4/E7/E9/F/B/UP/SIM/C4/PIE/RUF/T20/I/N/A/ARG/DTZ/PT). Composite assertions split into one assertion per fact (60 sites), `pytest.raises` calls now pin the expected message via `match=` (password validation, cron parsing, PeaWork base-URL rejection) instead of accepting any `ValueError`, and the `/peawork/connections/test` route function is renamed (`check_connection`) so pytest-style rules no longer mistake a route for a test.
+
+### Verification
+`ruff check backend` clean; backend **265 passed + 1 skipped**.
+
 ## Unreleased — Lint group DTZ enabled (timezone-aware datetimes)
 ### Changed
 - Enabled ruff `DTZ` (rule set now E4/E7/E9/F/B/UP/SIM/C4/PIE/RUF/T20/I/N/A/ARG/DTZ). App code no longer calls `date.today()` implicitly: a new `app.core.timeutil.business_date()` (local business date via an aware clock) replaces all 14 call sites and the `default_factory` references, so document, expiry and inventory dates keep their operator-timezone semantics explicitly. Tests construct naive datetimes deliberately (the schema stores naive UTC), so the test tree has a documented per-file ignore for DTZ001/003/005/011; the frozen v0.8.0 baseline snapshot keeps its verbatim `utcnow()` via the same mechanism. New `tests/test_timeutil.py` covers `utcnow` (naive UTC) and `business_date` (local calendar date).

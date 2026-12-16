@@ -137,7 +137,8 @@ def test_eway_generate_idempotent_and_cancel(fake_gst):
     generated = client.post(f"/api/v1/gst/sales-deliveries/{delivery_id}/ewaybill", json=body, headers=headers)
     assert generated.status_code == 200, generated.text
     data = generated.json()
-    assert data["status"] == "generated" and data["ewb_no"] == "291234567890"
+    assert data["status"] == "generated"
+    assert data["ewb_no"] == "291234567890"
     assert data["replayed"] is False
 
     fetched = client.get(f"/api/v1/gst/sales-deliveries/{delivery_id}/ewaybill", headers=headers)
@@ -152,7 +153,8 @@ def test_eway_generate_idempotent_and_cancel(fake_gst):
     cancelled = client.post(f"/api/v1/gst/sales-deliveries/{delivery_id}/ewaybill/cancel",
                             json={"reason_code": 2, "remark": "Entered wrong vehicle"}, headers=headers)
     assert cancelled.status_code == 200, cancelled.text
-    assert cancelled.json()["status"] == "cancelled" and cancelled.json()["cancelled_at"]
+    assert cancelled.json()["status"] == "cancelled"
+    assert cancelled.json()["cancelled_at"]
 
 
 @pytest.mark.usefixtures("fake_gst")
@@ -197,7 +199,8 @@ def test_tds_withheld_on_supplier_payment_gl():
     paid = _payment(company_id, ids, headers, "payment", ids["supplier"], 100000, section="194C")
     assert paid.status_code == 200, paid.text
     data = paid.json()
-    assert data["tds_amount"] == "2000.00" and data["tds_section"] == "194C"
+    assert data["tds_amount"] == "2000.00"
+    assert data["tds_section"] == "194C"
     assert data["journal_entry_id"]
     lines = _journal_line_map(data["journal_entry_id"])
     assert lines[accounts["2000"]][0] == Decimal("100000.00")   # Dr AP gross
@@ -255,7 +258,8 @@ def test_tds_challan_and_summary():
     assert summary.status_code == 200, summary.text
     rows = summary.json()
     row = next(r for r in rows if r["section"] == "194C")
-    assert row["kind"] == "TDS" and row["payment_count"] == 1
+    assert row["kind"] == "TDS"
+    assert row["payment_count"] == 1
     assert Decimal(row["gross_amount"]) == Decimal("100000.00")
     assert Decimal(row["tax_withheld"]) == Decimal("2000.00")
     assert row["with_challan"] == 1

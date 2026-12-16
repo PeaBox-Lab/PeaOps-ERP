@@ -101,12 +101,15 @@ def test_fifo_receipt_and_issue_updates_lots_and_balance():
     _receive(company_id, item_id, wh_id, headers, 10, 7, lot="L2", expiry=str(TODAY + timedelta(days=30)))
 
     on_hand, avg, value = _balance(company_id, item_id, wh_id)
-    assert on_hand == 20 and value == Decimal("120.00") and avg == Decimal("6.00")
+    assert on_hand == 20
+    assert value == Decimal("120.00")
+    assert avg == Decimal("6.00")
 
     lots = client.get(f"/api/v1/inventory/lots?company_id={company_id}", headers=headers)
     assert lots.status_code == 200, lots.text
     by_code = {lot["lot_number"]: lot for lot in lots.json()}
-    assert by_code["L1"]["remaining_quantity"] == "10.0000" and by_code["L2"]["remaining_quantity"] == "10.0000"
+    assert by_code["L1"]["remaining_quantity"] == "10.0000"
+    assert by_code["L2"]["remaining_quantity"] == "10.0000"
     assert by_code["L1"]["expiry_date"] == str(TODAY + timedelta(days=90))
 
     issued = client.post("/api/v1/inventory/movements", json={
@@ -119,7 +122,9 @@ def test_fifo_receipt_and_issue_updates_lots_and_balance():
     assert issued.json()["costing_method"] == "fifo"
 
     on_hand, avg, value = _balance(company_id, item_id, wh_id)
-    assert on_hand == 8 and value == Decimal("56.00") and avg == Decimal("7.00")
+    assert on_hand == 8
+    assert value == Decimal("56.00")
+    assert avg == Decimal("7.00")
     lots = client.get(f"/api/v1/inventory/lots?company_id={company_id}", headers=headers).json()
     by_code = {lot["lot_number"]: lot for lot in lots}
     assert by_code["L1"]["remaining_quantity"] == "0.0000"
@@ -187,7 +192,8 @@ def test_cycle_count_adjusts_to_counted_quantity():
     assert again.json()["movement_id"] is None
 
     counts = client.get(f"/api/v1/inventory/cycle-counts?company_id={company_id}", headers=headers)
-    assert counts.status_code == 200 and len(counts.json()) == 2
+    assert counts.status_code == 200
+    assert len(counts.json()) == 2
 
 
 def test_inventory_depth_tenant_isolation():

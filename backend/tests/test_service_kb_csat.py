@@ -82,7 +82,8 @@ def test_kb_publish_list_detail_and_view_count():
     aid = pub.json()["id"]
     first = client.get(f"/api/v1/service/kb/articles/{aid}", headers=viewer).json()
     second = client.get(f"/api/v1/service/kb/articles/{aid}", headers=viewer).json()
-    assert first["view_count"] == 1 and second["view_count"] == 2
+    assert first["view_count"] == 1
+    assert second["view_count"] == 2
     # Search filter.
     found = client.get(f"/api/v1/service/kb/articles?company_id={company_id}&q=security", headers=viewer)
     assert [a["id"] for a in found.json()] == [aid]
@@ -96,11 +97,13 @@ def test_kb_patch_delete_and_cross_company():
         "company_id": company_id, "title": "Old title", "body": "body"}, headers=headers).json()
     patched = client.patch(f"/api/v1/service/kb/articles/{created['id']}",
                            json={"title": "New title", "status": "published"}, headers=headers)
-    assert patched.status_code == 200 and patched.json()["title"] == "New title"
+    assert patched.status_code == 200
+    assert patched.json()["title"] == "New title"
     cross = client.get(f"/api/v1/service/kb/articles/{created['id']}", headers=_auth(other_id))
     assert cross.status_code == 403
     deleted = client.delete(f"/api/v1/service/kb/articles/{created['id']}", headers=headers)
-    assert deleted.status_code == 200 and deleted.json()["deleted"] is True
+    assert deleted.status_code == 200
+    assert deleted.json()["deleted"] is True
     assert client.get(f"/api/v1/service/kb/articles/{created['id']}", headers=headers).status_code == 404
 
 
@@ -117,12 +120,14 @@ def test_csat_feedback_lifecycle_and_summary():
     t1 = _resolved_ticket(company_id, headers, "Ticket one")
     t2 = _resolved_ticket(company_id, headers, "Ticket two")
     fb1 = client.post(f"/api/v1/service/tickets/{t1}/feedback", json={"rating": 5, "comment": "Great"}, headers=headers)
-    assert fb1.status_code == 200 and fb1.json()["rating"] == 5
+    assert fb1.status_code == 200
+    assert fb1.json()["rating"] == 5
     fb2 = client.post(f"/api/v1/service/tickets/{t2}/feedback", json={"rating": 3}, headers=headers)
     assert fb2.status_code == 200
     # Re-submit replaces (one feedback per ticket).
     again = client.post(f"/api/v1/service/tickets/{t1}/feedback", json={"rating": 4, "comment": "Revised"}, headers=headers)
-    assert again.json()["id"] == fb1.json()["id"] and again.json()["rating"] == 4
+    assert again.json()["id"] == fb1.json()["id"]
+    assert again.json()["rating"] == 4
     assert client.get(f"/api/v1/service/tickets/{t1}/feedback", headers=headers).json()["rating"] == 4
     assert client.get(f"/api/v1/service/tickets/{open_id}/feedback", headers=headers).status_code == 404
 
@@ -131,5 +136,7 @@ def test_csat_feedback_lifecycle_and_summary():
     data = summary.json()
     assert data["response_count"] == 2
     assert data["average_rating"] == 3.5
-    assert data["distribution"]["4"] == 1 and data["distribution"]["3"] == 1
-    assert data["finished_ticket_count"] == 2 and data["response_rate_pct"] == 100.0
+    assert data["distribution"]["4"] == 1
+    assert data["distribution"]["3"] == 1
+    assert data["finished_ticket_count"] == 2
+    assert data["response_rate_pct"] == 100.0

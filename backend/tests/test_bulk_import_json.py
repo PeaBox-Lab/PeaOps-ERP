@@ -45,7 +45,8 @@ def test_bulk_import_accepts_json_object_body():
                     headers=_auth(company_id))
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["total_rows"] == 1 and len(body["imported"]) == 1
+    assert body["total_rows"] == 1
+    assert len(body["imported"]) == 1
     with SessionLocal() as db:
         assert db.scalar(select(Item).where(Item.company_id == company_id, Item.sku == sku)) is not None
 

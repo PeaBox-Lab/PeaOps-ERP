@@ -29,13 +29,15 @@ def test_three_way_exact_match():
     assert result['matched'] is True
 def test_three_way_quantity_exception():
     result=three_way_match(Decimal('10'),Decimal('8'),Decimal('10'),Decimal('100'),Decimal('100'))
-    assert result['matched'] is False and result['quantity_variance']==Decimal('2')
+    assert result['matched'] is False
+    assert result['quantity_variance']==Decimal('2')
 def test_three_way_tolerance_accepts_small_variance():
     result=three_way_match(Decimal('10'),Decimal('9.5'),Decimal('10'),Decimal('100'),Decimal('101'),Decimal('0.5'),Decimal('1'))
     assert result['matched'] is True
 def test_three_way_price_exception():
     result=three_way_match(Decimal('10'),Decimal('10'),Decimal('10'),Decimal('100'),Decimal('103'),Decimal('0'),Decimal('1'))
-    assert result['matched'] is False and result['price_ok'] is False
+    assert result['matched'] is False
+    assert result['price_ok'] is False
 def test_balanced_journal_totals(): assert journal_totals([(Decimal('100'),Decimal('0')),(Decimal('0'),Decimal('100'))])==(Decimal('100'),Decimal('100'))
 def test_unbalanced_integrated_journal_rejected():
     with pytest.raises(ValueError,match='not balanced'): journal_totals([(Decimal('100'),Decimal('0')),(Decimal('0'),Decimal('99'))])

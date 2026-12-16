@@ -447,7 +447,7 @@ def list_connections(company_id: int = Query(...), db: Session = Depends(get_db)
 
 
 @router.post("/connections/test")
-def test_connection(data: CompanyIn, db: Session = Depends(get_db),
+def check_connection(data: CompanyIn, db: Session = Depends(get_db),
                     principal=Depends(require_permission("integration:operate"))):
     company_id = require_company_access(principal, data.company_id)
     connection = _get_connection(db, company_id)

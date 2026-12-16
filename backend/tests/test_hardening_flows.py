@@ -153,7 +153,8 @@ def test_e_invoice_xml_escapes_dynamic_text():
 
     xml = client.get(f"/api/v1/invoices/{invoice.json()['id']}/e-invoice.xml", headers=headers)
     assert xml.status_code == 200, xml.text
-    assert "&amp;" in xml.text and "&lt;script&gt;" in xml.text
+    assert "&amp;" in xml.text
+    assert "&lt;script&gt;" in xml.text
     assert "<script>" not in xml.text
     ElementTree.fromstring(xml.text)
 
@@ -221,7 +222,8 @@ def test_password_change_revokes_other_sessions_only():
     company_id, _ = _seed_company("PWREV")
     first = client.post("/api/v1/auth/login", json={"company_id": company_id, "username": "admin", "password": PASSWORD})
     second = client.post("/api/v1/auth/login", json={"company_id": company_id, "username": "admin", "password": PASSWORD})
-    assert first.status_code == 200 and second.status_code == 200, first.text
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
     h_first = {"Authorization": f"Bearer {first.json()['access_token']}"}
 
     changed = client.post("/api/v1/auth/change-password", json={
@@ -340,9 +342,11 @@ def test_platform_secrets_are_encrypted_at_rest():
 
     with SessionLocal() as db:
         smtp = db.scalar(select(SmtpSetting))
-        assert smtp.password.startswith("enc:v1:") and "smtp-secret-pw" not in smtp.password
+        assert smtp.password.startswith("enc:v1:")
+        assert "smtp-secret-pw" not in smtp.password
         sso = db.scalar(select(SsoSetting))
-        assert sso.client_secret.startswith("enc:v1:") and "sso-secret-value" not in sso.client_secret
+        assert sso.client_secret.startswith("enc:v1:")
+        assert "sso-secret-value" not in sso.client_secret
 
 
 def test_mfa_verify_is_rate_limited_per_account():

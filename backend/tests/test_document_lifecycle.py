@@ -268,7 +268,8 @@ def test_void_goods_receipt_restores_stock_and_po_quantity():
     po_id, receipt_id, line_id = _receive(company_id, suffix, ids, headers, ids["item"], 5)
 
     on_hand, value = _balance(company_id, ids["item"], ids["wh1"])
-    assert on_hand == 5 and value == Decimal("100.00")
+    assert on_hand == 5
+    assert value == Decimal("100.00")
     with SessionLocal() as db:
         assert Decimal(db.get(PurchaseOrderLine, line_id).received_quantity) == 5
 
@@ -278,7 +279,8 @@ def test_void_goods_receipt_restores_stock_and_po_quantity():
     assert voided.status_code == 200, voided.text
     assert voided.json()["status"] == "voided"
     on_hand, value = _balance(company_id, ids["item"], ids["wh1"])
-    assert on_hand == 0 and value == Decimal("0")
+    assert on_hand == 0
+    assert value == Decimal("0")
     with SessionLocal() as db:
         assert Decimal(db.get(PurchaseOrderLine, line_id).received_quantity) == 0
         assert db.get(PurchaseOrder, po_id).status == "confirmed"
@@ -396,10 +398,12 @@ def test_work_order_issue_and_receipt():
     assert received.json()["status"] == "completed"
     assert received.json()["unit_cost"] == "30.00"
     finished_on_hand, finished_value = _balance(company_id, ids["item"], ids["wh1"])
-    assert finished_on_hand == 2 and finished_value == Decimal("60.00")
+    assert finished_on_hand == 2
+    assert finished_value == Decimal("60.00")
     with SessionLocal() as db:
         wo_row = db.get(WorkOrder, wo_id)
-        assert wo_row.status == "completed" and Decimal(wo_row.wip_cost) == 0
+        assert wo_row.status == "completed"
+        assert Decimal(wo_row.wip_cost) == 0
 
     # A completed work order accepts no further issues.
     assert client.post(f"/api/v1/work-orders/{wo_id}/issue", json=issue_payload, headers=headers).status_code == 409

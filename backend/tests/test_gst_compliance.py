@@ -181,9 +181,11 @@ def test_gstr1_and_gstr3b_exports():
         f"/api/v1/gst/gstr1?company_id={company_id}&from_date={TODAY}&to_date={TODAY}", headers=headers)
     assert gstr1.status_code == 200, gstr1.text
     data = gstr1.json()
-    assert len(data["b2b"]) == 1 and data["b2b"][0]["inv_no"] == "INV-B2B-1"
+    assert len(data["b2b"]) == 1
+    assert data["b2b"][0]["inv_no"] == "INV-B2B-1"
     assert data["b2b"][0]["buyer_gstin"] == "29FGHIJ5678K1Z2"
-    assert len(data["b2cl"]) == 1 and data["b2cl"][0]["inv_no"] == "INV-B2C-1"
+    assert len(data["b2cl"]) == 1
+    assert data["b2cl"][0]["inv_no"] == "INV-B2C-1"
     assert data["totals"]["invoice_count"] == 2
     assert Decimal(data["totals"]["taxable_value"]) == Decimal("15000")
     assert Decimal(data["totals"]["tax"]) == Decimal("2700")

@@ -64,9 +64,9 @@ def test_cron_next_run():
     assert next_cron_run("0 9 1 * 1", datetime(2026, 12, 12, 10, 0)) == datetime(2026, 12, 14, 9, 0)
     assert cron_matches("0 9 * * *", datetime(2026, 12, 13, 9, 0)) is True
     assert cron_matches("0 9 * * *", datetime(2026, 12, 13, 9, 1)) is False
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="5 fields"):
         parse_cron("not a cron")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="out of range"):
         parse_cron("61 * * * *")
 
 
@@ -113,7 +113,8 @@ def test_run_due_reportsexecutes_and_advances():
     with SessionLocal() as db:
         saved = db.get(SavedReport, report_id)
         assert saved.next_run_at > now
-        assert saved.next_run_at.hour == 9 and saved.next_run_at.minute == 0
+        assert saved.next_run_at.hour == 9
+        assert saved.next_run_at.minute == 0
         event = db.query(AuditEvent).filter_by(
             company_id=company_id, action="scheduled_run", entity_type="saved_report",
             entity_id=str(report_id)).one()
@@ -144,7 +145,8 @@ def test_run_due_reports_skips_not_due_and_inactive():
         created = run_due_reports(db, now)
     created_ids = [c.saved_report_id for c in created]
     assert due_id in created_ids
-    assert idle_id not in created_ids and off_id not in created_ids
+    assert idle_id not in created_ids
+    assert off_id not in created_ids
 
 
 def test_run_due_reports_records_failure_and_advances():
@@ -185,7 +187,8 @@ def test_run_due_reports_parks_invalid_cron():
     with SessionLocal() as db:
         created = run_due_reports(db, now)
     # Execution itself succeeded; only the schedule cannot advance.
-    assert len(created) == 1 and created[0].status == "completed"
+    assert len(created) == 1
+    assert created[0].status == "completed"
     with SessionLocal() as db:
         assert db.get(SavedReport, report_id).next_run_at is None
 

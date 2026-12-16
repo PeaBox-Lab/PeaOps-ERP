@@ -18,10 +18,11 @@ def test_partial_and_full_allocation():
 def test_overpayment_is_rejected():
     with pytest.raises(ValueError, match='outstanding'):
         allocate_balance(Decimal('236'), Decimal('0'), Decimal('237'))
-@pytest.mark.parametrize('days,bucket', [(0,'current'),(1,'1-30'),(30,'1-30'),(31,'31-60'),(61,'61-90'),(91,'90+')])
+@pytest.mark.parametrize(('days', 'bucket'), [(0,'current'),(1,'1-30'),(30,'1-30'),(31,'31-60'),(61,'61-90'),(91,'90+')])
 def test_ageing_boundaries(days, bucket):
     today = date(2026, 11, 16)
     assert ageing_bucket(today - timedelta(days=days), today, Decimal('10')) == bucket
 def test_number_sequence_increments():
     value, next_number = issue_number('AR-', 9, 4)
-    assert value == 'AR-0009' and next_number == 10
+    assert value == 'AR-0009'
+    assert next_number == 10

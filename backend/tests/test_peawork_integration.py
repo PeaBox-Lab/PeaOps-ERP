@@ -421,7 +421,7 @@ def test_peawork_connection_rejects_secret_env_names_and_private_urls():
 
     for url in ("http://169.254.169.254/latest/meta-data", "http://10.0.0.5:8000",
                 "http://192.168.1.20/api", "http://localhost:8000", "https://user:pass@hr.example.test"):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="PeaWork base URL"):
             normalize_base_url(url)
     assert normalize_base_url("https://hr.example.test") == "https://hr.example.test"
 

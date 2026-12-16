@@ -26,7 +26,7 @@ def test_version_increments():assert require_version(3,3)==4
 def test_stale_version_rejected():
  with pytest.raises(ValueError,match='Stale version'):require_version(2,3)
 def test_refresh_tokens_are_random_and_hashable():
- a=create_refresh_token();b=create_refresh_token();assert a!=b and len(a)>=32 and hash_refresh_token(a)!=hash_refresh_token(b)
+ a=create_refresh_token();b=create_refresh_token();assert a!=b;assert len(a)>=32;assert hash_refresh_token(a)!=hash_refresh_token(b)
 
 class _Approval:
  def __init__(self,company_id=1,entity_type='journal_entry',entity_id='7',action='journal_post',status='approved',approved_by='9'):
@@ -111,7 +111,8 @@ def test_secretbox_roundtrip_and_legacy_passthrough():
  assert decrypt_secret("") == ""
  assert decrypt_secret(None) is None
  token = encrypt_secret("s3cr3t-value")
- assert token != "s3cr3t-value" and token.startswith("enc:v1:")
+ assert token != "s3cr3t-value"
+ assert token.startswith("enc:v1:")
  assert decrypt_secret(token) == "s3cr3t-value"
  # Re-encrypting an already-encrypted value is a no-op (update flows).
  assert encrypt_secret(token) == token
@@ -133,4 +134,4 @@ def test_rate_limiter_returns_429_for_login_spam():
      r = c.post("/api/v1/auth/login", json={"company_id": company_id, "username": "ghost", "password": "whatever123"})
      codes.append(r.status_code)
  assert codes[:10] == [401] * 10, codes
- assert codes[10] == 429 and codes[11] == 429, codes
+ assert codes[10] == 429, codes;assert codes[11] == 429, codes

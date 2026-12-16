@@ -93,7 +93,8 @@ def test_itc_summary_netting_and_carry_forward():
     assert data["net_payable_total"] == "0.00"
     assert data["credit_carried_forward"] == "900.00"
     total_row = data["rows"][-1]
-    assert total_row["head"] == "Total" and total_row["net_indicative"] == "-900.00"
+    assert total_row["head"] == "Total"
+    assert total_row["net_indicative"] == "-900.00"
 
 
 def test_gstr3b_now_includes_itc_block():

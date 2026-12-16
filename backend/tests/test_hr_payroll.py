@@ -47,10 +47,14 @@ def test_payroll_math_is_deterministic_and_statutory():
     calc = calculate_payslip(structure, employee)
 
     assert calc["gross"] == 30000
-    assert calc["pf_employee"] == 1800 and calc["pf_employer"] == 1800
-    assert calc["esi_employee"] == 0 and calc["esi_employer"] == 0
-    assert calc["professional_tax"] == 200 and calc["income_tax"] == 1000
-    assert calc["total_deductions"] == 3000 and calc["net_pay"] == 27000
+    assert calc["pf_employee"] == 1800
+    assert calc["pf_employer"] == 1800
+    assert calc["esi_employee"] == 0
+    assert calc["esi_employer"] == 0
+    assert calc["professional_tax"] == 200
+    assert calc["income_tax"] == 1000
+    assert calc["total_deductions"] == 3000
+    assert calc["net_pay"] == 27000
 
     low_income = SimpleNamespace(basic="12000", hra="3000", conveyance="500",
                                  special_allowance="0", other_allowances="0",
@@ -59,7 +63,8 @@ def test_payroll_math_is_deterministic_and_statutory():
     low = calculate_payslip(low_income)
     assert low["gross"] == 15500
     assert low["pf_employee"] == 1440
-    assert low["esi_employee"] == 116.25 and low["esi_employer"] == 271.25
+    assert low["esi_employee"] == 116.25
+    assert low["esi_employer"] == 271.25
     assert low["professional_tax"] == 0
     assert low["net_pay"] == 13943.75
 
@@ -124,9 +129,11 @@ def test_payroll_generation_and_project_profitability():
     assert float(run.json()["total_net"]) == 27000
 
     slips = client.get(f"/api/v1/payroll/runs/{run.json()['id']}/payslips", headers=headers)
-    assert slips.status_code == 200 and len(slips.json()) == 1
+    assert slips.status_code == 200
+    assert len(slips.json()) == 1
     company_slips = client.get(f"/api/v1/payroll/payslips?company_id={company_id}&run_id={run.json()['id']}", headers=headers)
-    assert company_slips.status_code == 200 and len(company_slips.json()) == 1
+    assert company_slips.status_code == 200
+    assert len(company_slips.json()) == 1
     detail = client.get(f"/api/v1/payroll/payslips/{slips.json()[0]['id']}", headers=headers)
     assert detail.status_code == 200
     assert float(detail.json()["components"]["pf_employee"]) == 1800
@@ -143,7 +150,8 @@ def test_payroll_generation_and_project_profitability():
     assert entry.status_code == 200, entry.text
     assert float(entry.json()["amount"]) == 12000
     time_entries = client.get(f"/api/v1/hr/time-entries?company_id={company_id}&project_id={project['id']}", headers=headers)
-    assert time_entries.status_code == 200 and len(time_entries.json()) == 1
+    assert time_entries.status_code == 200
+    assert len(time_entries.json()) == 1
 
     profit = client.get(f"/api/v1/projects/{project['id']}/profitability", headers=headers)
     assert profit.status_code == 200, profit.text
@@ -407,7 +415,8 @@ def test_billable_time_to_invoice_draft():
 
     entries = client.get(f"/api/v1/projects/{project_id}/time-entries", headers=headers).json()
     by_id = {e["id"]: e for e in entries}
-    assert by_id[e1]["status"] == "invoiced" and by_id[e1]["invoice_id"] == invoice["id"]
+    assert by_id[e1]["status"] == "invoiced"
+    assert by_id[e1]["invoice_id"] == invoice["id"]
     assert by_id[e2]["status"] == "invoiced"
     assert by_id[e3]["status"] == "recorded"
 

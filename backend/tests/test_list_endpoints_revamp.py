@@ -118,7 +118,8 @@ def test_posting_profiles_and_number_sequences_list_scoped():
     assert sequences.status_code == 200, sequences.text
     by_doc = {row["document_type"]: row for row in sequences.json()}
     assert by_doc["ar_invoice"]["id"] == seq_invoice["id"]
-    assert by_doc["ar_invoice"]["next_number"] == 7 and by_doc["ar_invoice"]["padding"] == 6
+    assert by_doc["ar_invoice"]["next_number"] == 7
+    assert by_doc["ar_invoice"]["padding"] == 6
     assert by_doc["sales_order"]["id"] == seq_order["id"]
 
     # The other tenant sees none of company A's rows, and is denied A's scope outright.
@@ -182,7 +183,8 @@ def test_goods_receipts_and_sales_deliveries_list_scoped():
     assert receipts.status_code == 200, receipts.text
     rows = receipts.json()
     assert [row["id"] for row in rows] == [receipt_id]
-    assert rows[0]["number"] == f"GRN-{suffix}" and rows[0]["status"] == "posted"
+    assert rows[0]["number"] == f"GRN-{suffix}"
+    assert rows[0]["status"] == "posted"
     assert rows[0]["purchase_order_id"] == purchase_order["id"]
     assert rows[0]["lines"][0]["quantity"] == "10.0000" or rows[0]["lines"][0]["quantity"] == "10"
     filtered = client.get(
@@ -193,7 +195,8 @@ def test_goods_receipts_and_sales_deliveries_list_scoped():
     assert deliveries.status_code == 200, deliveries.text
     rows = deliveries.json()
     assert [row["id"] for row in rows] == [delivery_id]
-    assert rows[0]["number"] == f"DEL-{suffix}" and rows[0]["status"] == "posted"
+    assert rows[0]["number"] == f"DEL-{suffix}"
+    assert rows[0]["status"] == "posted"
     assert rows[0]["sales_order_id"] == sales_order["id"]
     assert rows[0]["lines"][0]["item_id"] == item_id
 
@@ -243,7 +246,8 @@ def test_report_runs_and_saved_report_runs_list_scoped():
     # Latest first: the most recently seeded run leads the list.
     assert rows[0]["id"] == linked_two_id
     assert rows[0]["saved_report_id"] == saved_two["id"]
-    assert rows[0]["report_type"] == "trial_balance" and rows[0]["row_count"] == 1
+    assert rows[0]["report_type"] == "trial_balance"
+    assert rows[0]["row_count"] == 1
 
     limited = client.get(f"/api/v1/reports/runs?company_id={a_id}&limit=2", headers=ha)
     assert len(limited.json()) == 2

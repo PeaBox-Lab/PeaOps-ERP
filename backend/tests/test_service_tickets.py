@@ -52,10 +52,12 @@ def test_sla_deadlines_and_states():
     assert state == {"response": "pending", "resolution": "pending", "breached": False}
     # Response late -> breached.
     state = sla_state(response_due, resolution_due, created + timedelta(hours=5), None, "open", created + timedelta(hours=6))
-    assert state["response"] == "breached" and state["breached"] is True
+    assert state["response"] == "breached"
+    assert state["breached"] is True
     # Response in time -> met; resolution still pending.
     state = sla_state(response_due, resolution_due, created + timedelta(hours=2), None, "open", created + timedelta(hours=6))
-    assert state["response"] == "met" and state["resolution"] == "pending"
+    assert state["response"] == "met"
+    assert state["resolution"] == "pending"
     # Due within an hour -> at_risk.
     state = sla_state(response_due, resolution_due, None, None, "open", response_due - timedelta(minutes=30))
     assert state["response"] == "at_risk"
@@ -90,7 +92,8 @@ def test_create_ticket_computes_sla_and_number():
     assert data["status"] == "open"
     assert data["priority"] == "high"
     assert data["created_by"] == str(user_id)
-    assert data["sla_response_due"] and data["sla_resolution_due"]
+    assert data["sla_response_due"]
+    assert data["sla_resolution_due"]
     assert data["sla"]["response"] == "pending"
 
     second = client.post("/api/v1/service/tickets", json={
@@ -115,7 +118,8 @@ def test_ticket_list_detail_and_tenant_isolation():
     ticket_id = created.json()["id"]
 
     listed = client.get(f"/api/v1/service/tickets?company_id={company_id}", headers=headers)
-    assert listed.status_code == 200 and any(t["id"] == ticket_id for t in listed.json())
+    assert listed.status_code == 200
+    assert any(t["id"] == ticket_id for t in listed.json())
 
     assert client.get(f"/api/v1/service/tickets/{ticket_id}", headers=other_headers).status_code == 403
     assert client.get(f"/api/v1/service/tickets?company_id={company_id}", headers=other_headers).status_code == 403
@@ -149,10 +153,12 @@ def test_ticket_workflow_comments_and_sla_response():
     assert resolved.status_code == 200, resolved.text
     assert resolved.json()["resolved_at"]
     closed = client.patch(f"/api/v1/service/tickets/{ticket_id}", json={"status": "closed"}, headers=headers)
-    assert closed.status_code == 200 and closed.json()["closed_at"]
+    assert closed.status_code == 200
+    assert closed.json()["closed_at"]
     reopened = client.patch(f"/api/v1/service/tickets/{ticket_id}", json={"status": "in_progress"}, headers=headers)
     assert reopened.status_code == 200
-    assert reopened.json()["resolved_at"] is None and reopened.json()["closed_at"] is None
+    assert reopened.json()["resolved_at"] is None
+    assert reopened.json()["closed_at"] is None
 
     # Priority change recomputes SLA deadlines from creation time.
     before = reopened.json()["sla_resolution_due"]
