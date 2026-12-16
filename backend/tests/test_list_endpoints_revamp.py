@@ -13,13 +13,23 @@ import uuid
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app.core.db import SessionLocal
 from app.domain.models import (
-    Company, GoodsReceipt, GoodsReceiptLine, PurchaseOrderLine, ReportRun,
-    Role, RolePermission, SalesDelivery, SalesDeliveryLine, SalesOrderLine, User, UserRole,
+    Company,
+    GoodsReceipt,
+    GoodsReceiptLine,
+    PurchaseOrderLine,
+    ReportRun,
+    Role,
+    RolePermission,
+    SalesDelivery,
+    SalesDeliveryLine,
+    SalesOrderLine,
+    User,
+    UserRole,
 )
 from app.main import app
 from app.security.rules import hash_password

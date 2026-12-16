@@ -9,7 +9,15 @@ from fastapi.testclient import TestClient
 import app.services.gst_client as gst_client
 from app.core.db import SessionLocal
 from app.domain.models import (
-    Company, EInvoiceRecord, Invoice, InvoiceLine, Party, Role, RolePermission, User, UserRole,
+    Company,
+    EInvoiceRecord,
+    Invoice,
+    InvoiceLine,
+    Party,
+    Role,
+    RolePermission,
+    User,
+    UserRole,
 )
 from app.main import app
 from app.security.rules import hash_password

@@ -1,7 +1,8 @@
 """Global cross-document search for a company. Returns lightweight hits grouped by type."""
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from app.domain.models import Invoice, SalesOrder, PurchaseOrder, SalesQuote, Party, Item
+
+from app.domain.models import Invoice, Item, Party, PurchaseOrder, SalesOrder, SalesQuote
 
 
 def _like(col, pattern):

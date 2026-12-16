@@ -9,8 +9,9 @@ nullable where the live models have them NOT NULL. Guarded by inspector
 state, so databases built by the old create_all baseline (already NOT NULL)
 skip these alters entirely.
 """
-from alembic import op
 from sqlalchemy import inspect
+
+from alembic import op
 
 revision = '20261213_0035'
 down_revision = '20261213_0034'

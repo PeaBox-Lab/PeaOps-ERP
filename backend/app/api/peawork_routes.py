@@ -23,18 +23,33 @@ from sqlalchemy.orm import Session
 
 from app.api.finance_routes import _audit, _post_source_journal
 from app.api.tenant import require_company_access
+from app.core.config import settings
 from app.core.db import get_db
 from app.core.timeutil import utcnow
 from app.domain.models import (
-    Account, Company, IntegrationEvent, JournalEntry, PeaworkConnection,
+    Account,
+    Company,
+    IntegrationEvent,
+    JournalEntry,
+    PeaworkConnection,
 )
 from app.domain.peawork_rules import (
-    claim_bundle, claim_idempotency_key, export_bundle, host_matches_allowlist, idempotency_key,
-    normalize_base_url, normalize_claim, normalize_export, normalize_run_metadata,
-    parse_account_mappings, resolve_account, resolve_claim_expense_account,
-    validate_claim_id, validate_env_name, validate_run_id,
+    claim_bundle,
+    claim_idempotency_key,
+    export_bundle,
+    host_matches_allowlist,
+    idempotency_key,
+    normalize_base_url,
+    normalize_claim,
+    normalize_export,
+    normalize_run_metadata,
+    parse_account_mappings,
+    resolve_account,
+    resolve_claim_expense_account,
+    validate_claim_id,
+    validate_env_name,
+    validate_run_id,
 )
-from app.core.config import settings
 from app.security.service import require_permission
 
 router = APIRouter(prefix="/api/v1/integrations/peawork", tags=["peawork-integration"])

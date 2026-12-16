@@ -3,8 +3,9 @@
 Revision ID: 20261118_0004
 Revises: 20261118_0003
 """
-from alembic import op
 import sqlalchemy as sa
+
+from alembic import op
 from app.core.db import Base
 from app.domain import models  # noqa: F401 - registers every model on Base.metadata
 

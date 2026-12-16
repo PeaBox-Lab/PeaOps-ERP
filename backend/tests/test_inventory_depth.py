@@ -9,8 +9,14 @@ from fastapi.testclient import TestClient
 from app.core.db import SessionLocal
 from app.domain.inventory_rules import consume_fifo, fifo_value
 from app.domain.models import (
-    Company, InventoryBalance, Item, Role, RolePermission, User,
-    UserRole, Warehouse,
+    Company,
+    InventoryBalance,
+    Item,
+    Role,
+    RolePermission,
+    User,
+    UserRole,
+    Warehouse,
 )
 from app.main import app
 from app.security.rules import hash_password

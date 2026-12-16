@@ -4,18 +4,20 @@ import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
-from app.core.db import Base, engine
-from app.core.config import settings
-from app.api.routes import router
-from app.api.hr_routes import router as hr_router
+
 from app.api.finance_routes import router as finance_router
-from app.api.peawork_routes import router as peawork_router
-from app.api.service_routes import router as service_router
 from app.api.gst_routes import router as gst_router
+from app.api.hr_routes import router as hr_router
+from app.api.peawork_routes import router as peawork_router
+from app.api.routes import router
+from app.api.service_routes import router as service_router
+from app.core.config import settings
+from app.core.db import Base, engine
 from app.core.middleware import security_headers
 from app.core.rate_limit import rate_limit
-from app.security.middleware import authorization_policy
 from app.core.runtime import validate_runtime
+from app.security.middleware import authorization_policy
+
 runtime_errors = validate_runtime(settings.environment, settings.database_url, settings.secret_key, settings.allowed_origins)
 if runtime_errors:
     raise RuntimeError("; ".join(runtime_errors))
@@ -30,8 +32,9 @@ app = FastAPI(title="PeaOps ERP API", version="0.8.2",
 @app.on_event("startup")
 def startup_self_check():
     try:
-        from app.core.db import SessionLocal
         from sqlalchemy import text
+
+        from app.core.db import SessionLocal
         db = SessionLocal()
         db.execute(text("SELECT 1"))
         db.close()

@@ -8,8 +8,9 @@ and achieved tracking). Time entries gain a nullable ``invoice_id`` so
 billable-time invoicing can trace which entries were billed on which
 invoice (the status transition recorded -> invoiced alone loses the link).
 """
-from alembic import op
 import sqlalchemy as sa
+
+from alembic import op
 
 revision = '20261205_0026'
 down_revision = '20261205_0025'

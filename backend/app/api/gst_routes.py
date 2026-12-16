@@ -19,9 +19,20 @@ from app.api.routes import _build_einvoice_payload, _hsn_for_line, _state_code
 from app.api.tenant import entity_for_company, require_company_access
 from app.core.db import get_db
 from app.core.timeutil import utcnow
-from app.domain.models import Company, EInvoiceRecord, EWayBillRecord, Invoice, Item, Party, Payment, SalesDelivery, SalesOrder, TdsRate
-from app.services import gst_client
+from app.domain.models import (
+    Company,
+    EInvoiceRecord,
+    EWayBillRecord,
+    Invoice,
+    Item,
+    Party,
+    Payment,
+    SalesDelivery,
+    SalesOrder,
+    TdsRate,
+)
 from app.security.service import require_permission
+from app.services import gst_client
 
 router = APIRouter(prefix="/api/v1/gst", tags=["gst-compliance"])
 

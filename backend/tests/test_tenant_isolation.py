@@ -3,9 +3,9 @@ import uuid
 
 from fastapi.testclient import TestClient
 
-from app.main import app
 from app.core.db import SessionLocal
-from app.domain.models import Company, Item, User, Role, RolePermission, UserRole
+from app.domain.models import Company, Item, Role, RolePermission, User, UserRole
+from app.main import app
 from app.security.rules import hash_password
 
 client = TestClient(app)
@@ -252,7 +252,13 @@ def test_path_id_and_foreign_key_tenant_sweep():
     from datetime import date as _date
 
     from app.domain.models import (
-        Account, BankAccount, BillOfMaterial, Item, MaintenanceAsset, Party, Project,
+        Account,
+        BankAccount,
+        BillOfMaterial,
+        Item,
+        MaintenanceAsset,
+        Party,
+        Project,
     )
 
     suffix = uuid.uuid4().hex[:8]

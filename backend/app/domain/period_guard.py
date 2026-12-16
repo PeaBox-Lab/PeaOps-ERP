@@ -1,5 +1,6 @@
 """Period-close guard: rejects postings into closed or locked fiscal periods."""
 from sqlalchemy.orm import Session
+
 from app.domain.models import FiscalPeriod
 
 CLOSED_STATUSES = {"closed", "locked"}
@@ -17,7 +18,7 @@ def find_blocked_period(db: Session, company_id: int, at_date) -> FiscalPeriod |
         return period
     return None
 
-class PeriodClosed(Exception):
+class PeriodClosedError(Exception):
     def __init__(self, period):
         self.period = period
         super().__init__(f"Period {period.code} is {period.status} and does not accept postings")

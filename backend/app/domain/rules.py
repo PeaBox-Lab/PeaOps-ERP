@@ -1,6 +1,7 @@
 
 from datetime import date
 from decimal import Decimal
+
 ZERO = Decimal('0.00')
 def validate_journal(lines: list[tuple[Decimal, Decimal]]) -> None:
     debit = sum((Decimal(d) for d, _ in lines), ZERO)

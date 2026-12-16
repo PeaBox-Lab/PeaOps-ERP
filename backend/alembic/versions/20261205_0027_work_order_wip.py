@@ -6,8 +6,9 @@ Revises: 20261205_0026
 Component issues accumulate their inventory value in ``wip_cost``; the
 finished-goods receipt consumes it (unit cost = wip / produced quantity).
 """
-from alembic import op
 import sqlalchemy as sa
+
+from alembic import op
 
 revision = '20261205_0027'
 down_revision = '20261205_0026'

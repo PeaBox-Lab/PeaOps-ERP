@@ -8,8 +8,9 @@ secrets they replace, so ``users.mfa_secret`` (was 64) and
 ``smtp_settings.password`` (was 300) are widened. SQLite does not enforce
 VARCHAR lengths, but PostgreSQL does.
 """
-from alembic import op
 import sqlalchemy as sa
+
+from alembic import op
 
 revision = '20261205_0024'
 down_revision = '20261205_0023'

@@ -1,6 +1,16 @@
 
 import pytest
-from app.security.rules import validate_password,hash_password,verify_password,normalize_permissions,authorize,create_access_token,decode_access_token
+
+from app.security.rules import (
+ authorize,
+ create_access_token,
+ decode_access_token,
+ hash_password,
+ normalize_permissions,
+ validate_password,
+ verify_password,
+)
+
 
 def test_strong_password_is_valid():assert validate_password('Strong-Password-2026') is True
 @pytest.mark.parametrize('password',['short','alllowercase123!','ALLUPPERCASE123!','NoNumbersHere!','NoSymbolsHere123'])

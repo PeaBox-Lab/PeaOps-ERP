@@ -9,8 +9,9 @@ authenticated principal at every call site; this revision adds the
 nullable ``company_id`` column those writes populate. Historical rows keep
 NULL (their tenant cannot be inferred reliably from entity ids alone).
 """
-from alembic import op
 import sqlalchemy as sa
+
+from alembic import op
 
 revision = '20261205_0025'
 down_revision = '20261205_0024'

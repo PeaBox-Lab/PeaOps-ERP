@@ -1,10 +1,13 @@
 
 from logging.config import fileConfig
+
+from sqlalchemy import engine_from_config, pool
+
 from alembic import context
-from sqlalchemy import engine_from_config,pool
 from app.core.config import settings
 from app.core.db import Base
 from app.domain import models  # noqa: F401 - registers every model on Base.metadata
+
 config=context.config
 config.set_main_option('sqlalchemy.url',settings.database_url)
 if config.config_file_name:fileConfig(config.config_file_name)

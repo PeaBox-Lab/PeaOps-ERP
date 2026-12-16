@@ -16,7 +16,14 @@ from app.api.finance_routes import _audit
 from app.api.tenant import require_company_access
 from app.core.db import get_db
 from app.core.timeutil import utcnow
-from app.domain.models import KnowledgeArticle, NumberSequence, Party, ServiceTicket, ServiceTicketComment, TicketFeedback
+from app.domain.models import (
+    KnowledgeArticle,
+    NumberSequence,
+    Party,
+    ServiceTicket,
+    ServiceTicketComment,
+    TicketFeedback,
+)
 from app.domain.service_rules import sla_deadlines, sla_state, transition_status
 from app.security.service import require_permission
 

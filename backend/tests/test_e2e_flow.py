@@ -1,7 +1,8 @@
 from fastapi.testclient import TestClient
-from app.main import app
+
 from app.core.db import SessionLocal
-from app.domain.models import Company, Party, User, Role, RolePermission, UserRole, NumberSequence, Item
+from app.domain.models import Company, Item, NumberSequence, Party, Role, RolePermission, User, UserRole
+from app.main import app
 from app.security.rules import hash_password
 
 client = TestClient(app)

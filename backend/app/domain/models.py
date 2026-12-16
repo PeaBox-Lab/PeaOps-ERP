@@ -1,14 +1,19 @@
 
 from __future__ import annotations
+
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
+
 import sqlalchemy as sa
-from sqlalchemy import String, Date, DateTime, ForeignKey, Numeric, Boolean, Text, Index, UniqueConstraint, Integer
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from app.core.db import Base
 from app.core.timeutil import utcnow
-from app.domain.rules import validate_journal, calculate_invoice, allocate_balance, ageing_bucket as resolve_ageing_bucket, issue_number
+from app.domain.rules import ageing_bucket as resolve_ageing_bucket
+from app.domain.rules import allocate_balance, calculate_invoice, issue_number, validate_journal
+
 MONEY_ZERO = Decimal("0.00")
 class EntryStatus(StrEnum):
     DRAFT = "draft"

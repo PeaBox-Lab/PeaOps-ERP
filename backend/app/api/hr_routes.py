@@ -3,9 +3,9 @@
 Every write is permission-protected and every read/write is scoped to the
 authenticated principal's company (wildcard admins may operate cross-company).
 """
+import json
 from datetime import date
 from decimal import Decimal
-import json
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
@@ -16,17 +16,38 @@ from sqlalchemy.orm import Session
 from app.core.db import get_db
 from app.core.timeutil import utcnow
 from app.domain.models import (
-    Department, Designation, Employee, Attendance, LeaveBalance,
-    LeaveRequest, SalaryStructure, PayrollRun, Payslip, ExpenseClaim,
-    Project, ProjectTask, ProjectTimeEntry, AuditEvent,
+    Attendance,
+    AuditEvent,
+    Department,
+    Designation,
+    Employee,
+    ExpenseClaim,
+    LeaveBalance,
+    LeaveRequest,
+    PayrollRun,
+    Payslip,
+    Project,
+    ProjectTask,
+    ProjectTimeEntry,
+    SalaryStructure,
 )
 from app.domain.payroll_rules import calculate_payslip, leave_days
 from app.security.service import require_permission
+
 from .schemas import (
-    DepartmentCreate, DesignationCreate, EmployeeCreate, EmployeeUpdate,
-    AttendanceCreate, LeaveBalanceCreate, LeaveRequestCreate, LeaveDecision,
-    SalaryStructureCreate, PayrollRunCreate, ExpenseClaimCreate,
-    ExpenseClaimDecision, ProjectTimeEntryCreate,
+    AttendanceCreate,
+    DepartmentCreate,
+    DesignationCreate,
+    EmployeeCreate,
+    EmployeeUpdate,
+    ExpenseClaimCreate,
+    ExpenseClaimDecision,
+    LeaveBalanceCreate,
+    LeaveDecision,
+    LeaveRequestCreate,
+    PayrollRunCreate,
+    ProjectTimeEntryCreate,
+    SalaryStructureCreate,
 )
 from .tenant import entity_for_company, require_company_access
 

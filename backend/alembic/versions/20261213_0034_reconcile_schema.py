@@ -12,8 +12,9 @@ migration chain alone, so this migration creates exactly those missing
 objects. Everything is guarded by existence checks: on databases built by
 the old baseline (all objects present) this is a no-op.
 """
-from alembic import op
 from sqlalchemy import inspect
+
+from alembic import op
 
 revision = '20261213_0034'
 down_revision = '20261212_0033'

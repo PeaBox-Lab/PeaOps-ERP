@@ -1,10 +1,13 @@
 
 """Create the first company admin after migrations. Run from backend directory."""
 import getpass
+
 from sqlalchemy import select
+
 from app.core.db import SessionLocal
-from app.domain.models import Company,User,Role,RolePermission,UserRole
+from app.domain.models import Company, Role, RolePermission, User, UserRole
 from app.security.rules import hash_password
+
 
 def main():
     company_code=input('Company code: ').strip();username=input('Admin username: ').strip().lower();display=input('Display name: ').strip();password=getpass.getpass('Password: ')

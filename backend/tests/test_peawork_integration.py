@@ -8,8 +8,16 @@ from fastapi.testclient import TestClient
 import app.api.peawork_routes as peawork_routes
 from app.core.db import SessionLocal
 from app.domain.models import (
-    Account, Company, FiscalPeriod, IntegrationEvent, JournalEntry,
-    PeaworkConnection, Role, RolePermission, User, UserRole,
+    Account,
+    Company,
+    FiscalPeriod,
+    IntegrationEvent,
+    JournalEntry,
+    PeaworkConnection,
+    Role,
+    RolePermission,
+    User,
+    UserRole,
 )
 from app.domain.peawork_rules import normalize_claim, normalize_export, normalize_run_metadata
 from app.main import app

@@ -4,8 +4,9 @@ lines, credit/debit notes and GL linkage columns on existing documents.
 Revision ID: 20261201_0009
 Revises: 20261130_0008
 """
-from alembic import op
 import sqlalchemy as sa
+
+from alembic import op
 
 revision = '20261201_0009'
 down_revision = '20261130_0008'

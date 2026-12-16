@@ -1,10 +1,16 @@
 
 from datetime import date
 from decimal import Decimal
+
 import pytest
+
 from app.domain.procurement_rules import (
-    price_purchase_line, total_purchase_document, validate_required_date,
-    validate_quote_window, choose_best_quote, apply_receipt
+    apply_receipt,
+    choose_best_quote,
+    price_purchase_line,
+    total_purchase_document,
+    validate_quote_window,
+    validate_required_date,
 )
 
 

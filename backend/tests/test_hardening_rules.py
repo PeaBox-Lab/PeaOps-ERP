@@ -1,8 +1,10 @@
 
 import pytest
+
 from app.security.policy import permission_for
-from app.security.sod import validate_role_permissions,require_distinct_actor,require_version
-from app.security.rules import create_refresh_token,hash_refresh_token
+from app.security.rules import create_refresh_token, hash_refresh_token
+from app.security.sod import require_distinct_actor, require_version, validate_role_permissions
+
 
 def test_health_is_public():assert permission_for('GET','/api/v1/health/ready') is None
 def test_login_is_public():assert permission_for('POST','/api/v1/auth/login') is None
@@ -116,7 +118,9 @@ def test_secretbox_roundtrip_and_legacy_passthrough():
 
 def test_rate_limiter_returns_429_for_login_spam():
  import uuid
+
  from fastapi.testclient import TestClient
+
  from app.core.db import SessionLocal
  from app.domain.models import Company
  from app.main import app

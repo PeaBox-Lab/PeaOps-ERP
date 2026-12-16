@@ -2,12 +2,20 @@ from datetime import date
 
 from fastapi.testclient import TestClient
 
-from app.main import app
 from app.core.db import SessionLocal
 from app.domain.models import (
-    Company, Party, User, Role, RolePermission, UserRole,
-    FiscalPeriod, NumberSequence, Item, Account,
+    Account,
+    Company,
+    FiscalPeriod,
+    Item,
+    NumberSequence,
+    Party,
+    Role,
+    RolePermission,
+    User,
+    UserRole,
 )
+from app.main import app
 from app.security.rules import hash_password
 
 client = TestClient(app)

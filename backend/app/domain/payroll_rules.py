@@ -4,7 +4,7 @@ The rules are intentionally explicit so that payroll runs can be reproduced and
 audited without depending on database state or wall-clock time.
 """
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 
 PF_WAGE_CEILING = Decimal("15000")
 PF_RATE = Decimal("0.12")

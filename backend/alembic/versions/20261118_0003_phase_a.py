@@ -3,8 +3,9 @@
 Revision ID: 20261118_0003
 Revises: 20261117_0002
 """
-from alembic import op
 import sqlalchemy as sa
+
+from alembic import op
 from app.domain import models  # noqa: F401 - registers every model on Base.metadata
 
 revision = '20261118_0003'

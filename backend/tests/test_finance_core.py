@@ -6,9 +6,22 @@ from fastapi.testclient import TestClient
 
 from app.core.db import SessionLocal
 from app.domain.models import (
-    Account, BankAccount, Company, FiscalPeriod, GoodsReceipt, GoodsReceiptLine, Item,
-    JournalEntry, Party, PostingProfile, PurchaseOrder, PurchaseOrderLine, Role,
-    RolePermission, User, UserRole,
+    Account,
+    BankAccount,
+    Company,
+    FiscalPeriod,
+    GoodsReceipt,
+    GoodsReceiptLine,
+    Item,
+    JournalEntry,
+    Party,
+    PostingProfile,
+    PurchaseOrder,
+    PurchaseOrderLine,
+    Role,
+    RolePermission,
+    User,
+    UserRole,
 )
 from app.main import app
 from app.security.rules import hash_password

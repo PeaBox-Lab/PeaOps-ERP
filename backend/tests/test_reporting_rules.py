@@ -1,7 +1,20 @@
 
 from decimal import Decimal
+
 import pytest
-from app.domain.reporting_rules import account_nature,natural_balance,income_statement,balance_sheet,percentage,inventory_turnover,days_outstanding,validate_report_parameters,render_csv
+
+from app.domain.reporting_rules import (
+ account_nature,
+ balance_sheet,
+ days_outstanding,
+ income_statement,
+ inventory_turnover,
+ natural_balance,
+ percentage,
+ render_csv,
+ validate_report_parameters,
+)
+
 
 def test_account_nature():assert account_nature('asset')=='debit' and account_nature('revenue')=='credit'
 def test_unsupported_account_type():

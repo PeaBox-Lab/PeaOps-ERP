@@ -1,8 +1,9 @@
 import base64
 import hashlib
 import hmac
-import time
 import secrets
+import time
+
 
 def totp_code(secret: str, step: int = 30, digits: int = 6) -> str:
     counter = int(time.time()) // step

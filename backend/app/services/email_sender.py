@@ -1,10 +1,11 @@
 """Generic document email sender using SMTP (env or saved smtp_settings table)."""
 import smtplib
 import ssl
+from email.encoders import encode_base64
 from email.mime.base import MIMEBase
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
-from email.encoders import encode_base64
+
 
 def resolve_smtp(db):
     """Returns (host, port, username, password, from_address, use_tls) or (None,) if not configured."""
@@ -12,9 +13,10 @@ def resolve_smtp(db):
     env = settings.smtp_host
     if env:
         return (env, settings.smtp_port, settings.smtp_username, settings.smtp_password, settings.smtp_from or settings.smtp_username, settings.smtp_tls)
+    from sqlalchemy import select
+
     from app.domain.models import SmtpSetting
     from app.security.secretbox import decrypt_secret
-    from sqlalchemy import select
     obj = db.scalar(select(SmtpSetting))
     if obj and obj.host and obj.active:
         return (obj.host, obj.port, obj.username, decrypt_secret(obj.password), obj.from_address or obj.username, obj.use_tls)

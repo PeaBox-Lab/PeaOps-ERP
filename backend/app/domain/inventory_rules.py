@@ -1,5 +1,5 @@
 
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 
 ZERO = Decimal('0')
 FOURPLACES = Decimal('0.0001')

@@ -1,7 +1,18 @@
 
 from decimal import Decimal
+
 import pytest
-from app.domain.inventory_rules import apply_movement,weighted_average,issue_value,transfer_quantities,reorder_status,validate_tracking,signed_quantity
+
+from app.domain.inventory_rules import (
+    apply_movement,
+    issue_value,
+    reorder_status,
+    signed_quantity,
+    transfer_quantities,
+    validate_tracking,
+    weighted_average,
+)
+
 
 def test_receipt_increases_stock(): assert apply_movement(Decimal('10'),'receipt',Decimal('4'))==Decimal('14.0000')
 def test_issue_reduces_stock(): assert apply_movement(Decimal('10'),'issue',Decimal('4'))==Decimal('6.0000')

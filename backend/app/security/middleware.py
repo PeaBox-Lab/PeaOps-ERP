@@ -1,11 +1,15 @@
 
+import json
+
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
+
 from app.core.db import SessionLocal
+
 from .policy import permission_for
 from .rules import authorize
 from .service import is_wildcard, principal_from_token
-import json
+
 
 async def authorization_policy(request: Request, call_next):
     # Identify required permission

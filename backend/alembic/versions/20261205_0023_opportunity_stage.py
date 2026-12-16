@@ -8,8 +8,9 @@ not exist, so values were lost (and the ORM constructor rejected them).
 This revision adds the columns, ensures pipeline_stage_id exists, and
 seeds the default pipeline stages for every company that has none.
 """
-from alembic import op
 import sqlalchemy as sa
+
+from alembic import op
 
 revision = '20261205_0023'
 down_revision = '20261204_0022'

@@ -2,7 +2,10 @@
 from datetime import date
 from decimal import Decimal
 from typing import Literal
+
 from pydantic import BaseModel, Field, model_validator
+
+
 class CompanyCreate(BaseModel):
     code: str = Field(min_length=2, max_length=20)
     name: str = Field(min_length=2, max_length=160)

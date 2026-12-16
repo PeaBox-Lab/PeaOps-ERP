@@ -7,7 +7,7 @@ exactly while avoiding the Python 3.12+ deprecation (removal in a future
 version). New code should prefer timezone-aware datetimes; this helper exists
 so the current schema keeps working unchanged.
 """
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 
 
 def utcnow() -> datetime:

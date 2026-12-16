@@ -1,8 +1,12 @@
 
 from datetime import date, timedelta
 from decimal import Decimal
+
 import pytest
-from app.domain.rules import calculate_invoice, allocate_balance, ageing_bucket, issue_number
+
+from app.domain.rules import ageing_bucket, allocate_balance, calculate_invoice, issue_number
+
+
 def test_invoice_calculation():
     subtotal, tax, total = calculate_invoice([(Decimal('2'), Decimal('100'), Decimal('18'))])
     assert (subtotal, tax, total) == (Decimal('200.00'), Decimal('36.00'), Decimal('236.00'))

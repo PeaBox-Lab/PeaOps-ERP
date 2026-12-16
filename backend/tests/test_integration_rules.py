@@ -1,7 +1,17 @@
 
 from decimal import Decimal
+
 import pytest
-from app.domain.integration_rules import require_idempotency_key,validate_delivery_quantities,three_way_match,journal_totals,sales_journal,purchase_journal
+
+from app.domain.integration_rules import (
+    journal_totals,
+    purchase_journal,
+    require_idempotency_key,
+    sales_journal,
+    three_way_match,
+    validate_delivery_quantities,
+)
+
 
 def test_valid_idempotency_key(): assert require_idempotency_key('sales-001-abc')=='sales-001-abc'
 def test_short_idempotency_key_rejected():

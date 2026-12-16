@@ -7,8 +7,14 @@ from fastapi.testclient import TestClient
 
 from app.core.db import SessionLocal
 from app.domain.models import (
-    Account, ApprovalRecord, Company, Party, Role, RolePermission,
-    User, UserRole,
+    Account,
+    ApprovalRecord,
+    Company,
+    Party,
+    Role,
+    RolePermission,
+    User,
+    UserRole,
 )
 from app.main import app
 from app.security.mfa import totp_code

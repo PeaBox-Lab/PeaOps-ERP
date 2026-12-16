@@ -29,10 +29,10 @@ def test_frozen_baseline_is_v080_snapshot_subset_of_live():
 
 
 def test_frozen_baseline_uses_separate_metadata():
-    from app.core.db import Base as live_base
+    from app.core.db import Base as LiveBase
 
     frozen = _load_frozen()
-    assert frozen.Base.metadata is not live_base.metadata
+    assert frozen.Base.metadata is not LiveBase.metadata
     assert "companies" in frozen.Base.metadata.tables
 
 

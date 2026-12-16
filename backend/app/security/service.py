@@ -4,11 +4,13 @@ from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+
 from app.core.config import settings
 from app.core.db import get_db
 from app.core.timeutil import utcnow
-from app.domain.models import User, RolePermission, UserRole, AuthSession
-from .rules import decode_access_token, authorize
+from app.domain.models import AuthSession, RolePermission, User, UserRole
+
+from .rules import authorize, decode_access_token
 
 bearer=HTTPBearer(auto_error=False)
 

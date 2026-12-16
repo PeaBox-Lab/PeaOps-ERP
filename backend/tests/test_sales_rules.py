@@ -1,8 +1,18 @@
 
 from datetime import date
 from decimal import Decimal
+
 import pytest
-from app.domain.sales_rules import price_line, total_document, validate_validity, validate_delivery_promise, check_credit_limit
+
+from app.domain.sales_rules import (
+    check_credit_limit,
+    price_line,
+    total_document,
+    validate_delivery_promise,
+    validate_validity,
+)
+
+
 def test_line_pricing_with_discount_and_tax():
     result = price_line(Decimal('2'), Decimal('100'), Decimal('10'), Decimal('18'))
     assert result == (Decimal('200.00'), Decimal('20.00'), Decimal('180.00'), Decimal('32.40'), Decimal('212.40'))
