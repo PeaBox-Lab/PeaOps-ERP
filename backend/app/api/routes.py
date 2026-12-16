@@ -1349,7 +1349,7 @@ def deliver_sales_order(order_id: int, data: SalesDeliveryCreate, db: Session = 
             line=order_lines.get(incoming.sales_order_line_id)
             if not line: raise HTTPException(404,"Sales order line not found")
             delivered=db.scalar(select(func.coalesce(func.sum(SalesDeliveryLine.quantity),0)).join(SalesDelivery,SalesDelivery.id==SalesDeliveryLine.delivery_id).where(SalesDelivery.sales_order_id==order.id,SalesDelivery.status=="posted",SalesDeliveryLine.sales_order_line_id==line.id)) or Decimal("0")
-            updated,remaining,_=validate_delivery_quantities(line.quantity,delivered,incoming.quantity)
+            _updated,_remaining,_=validate_delivery_quantities(line.quantity,delivered,incoming.quantity)
             balance=get_inventory_balance(db,order.company_id,line.item_id,data.warehouse_id)
             policy=get_inventory_policy(db,order.company_id,line.item_id,data.warehouse_id)
             new_on_hand=apply_movement(balance.on_hand_quantity,"issue",incoming.quantity,policy.allow_negative if policy else False)
@@ -2354,7 +2354,7 @@ def sso_login(db: Session = Depends(get_db)):
     if not obj or not obj.active or not obj.issuer or not obj.company_id:
         raise HTTPException(404, "SSO not configured")
     from app.services.oidc import auth_url, create_state
-    state, verifier, challenge = create_state(settings.secret_key, obj.issuer, obj.client_id,
+    state, _verifier, challenge = create_state(settings.secret_key, obj.issuer, obj.client_id,
                                               obj.redirect_uri, settings.sso_state_seconds)
     return RedirectResponse(url=auth_url(obj.issuer, obj.client_id, obj.redirect_uri, obj.scopes,
                                          state, code_challenge=challenge))

@@ -6,7 +6,7 @@ Revises: 20261118_0003
 from alembic import op
 import sqlalchemy as sa
 from app.core.db import Base
-from app.domain import models  # noqa: F401
+from app.domain import models  # noqa: F401 - registers every model on Base.metadata
 
 revision = '20261118_0004'
 down_revision = '20261118_0003'

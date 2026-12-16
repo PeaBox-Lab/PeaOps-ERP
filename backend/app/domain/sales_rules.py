@@ -20,7 +20,7 @@ def price_line(quantity: Decimal, unit_price: Decimal, discount_percent: Decimal
 def total_document(lines: list[tuple[Decimal, Decimal, Decimal, Decimal]]):
     subtotal = discount_total = tax_total = ZERO
     for quantity, unit_price, discount_percent, tax_rate in lines:
-        gross, discount, net, tax, _ = price_line(quantity, unit_price, discount_percent, tax_rate)
+        gross, discount, _net, tax, _ = price_line(quantity, unit_price, discount_percent, tax_rate)
         subtotal += gross; discount_total += discount; tax_total += tax
     net_total = subtotal - discount_total
     grand_total = net_total + tax_total

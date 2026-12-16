@@ -5,7 +5,7 @@ Revises: 20261119_0005
 """
 from alembic import op
 import sqlalchemy as sa
-from app.domain import models  # noqa: F401
+from app.domain import models  # noqa: F401 - registers every model on Base.metadata
 
 revision = '20261119_0006'
 down_revision = '20261119_0005'

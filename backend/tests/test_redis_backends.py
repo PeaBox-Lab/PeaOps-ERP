@@ -28,7 +28,7 @@ class FakeRedis:
         self.fail = False
 
     # --- commands used by rate_limit / scheduler lease ---
-    def eval(self, script, numkeys, *args):  # noqa: A003 - mirrors redis-py API
+    def eval(self, script, numkeys, *args):
         if self.fail:
             raise ConnectionError("fake redis down")
         keys = args[:numkeys]
@@ -50,7 +50,7 @@ class FakeRedis:
             return 0
         raise AssertionError(f"unexpected script: {script[:40]}")
 
-    def set(self, key, value, nx=False, ex=None):  # noqa: A003
+    def set(self, key, value, nx=False, ex=None):
         if self.fail:
             raise ConnectionError("fake redis down")
         if nx and key in self.kv:

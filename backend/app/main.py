@@ -1,4 +1,6 @@
 
+import logging
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
@@ -33,13 +35,13 @@ def startup_self_check():
         db = SessionLocal()
         db.execute(text("SELECT 1"))
         db.close()
-        print("Startup self-check: database OK")
+        logging.getLogger("peaops.startup").info("Startup self-check: database OK")
     except Exception as exc:
         raise RuntimeError(f"Startup self-check failed: {exc}") from exc
     if settings.report_scheduler_enabled:
         from app.services.report_scheduler import start_report_scheduler
         start_report_scheduler()
-        print("Report scheduler started")
+        logging.getLogger("peaops.startup").info("Report scheduler started")
 app.add_middleware(CORSMiddleware, allow_origins=[x.strip() for x in settings.allowed_origins.split(",") if x.strip()], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 app.middleware("http")(security_headers)
 app.middleware("http")(rate_limit)

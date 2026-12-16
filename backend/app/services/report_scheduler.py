@@ -14,6 +14,7 @@ every replica safely.
 """
 import contextlib
 import json
+import logging
 import threading
 import time
 import uuid
@@ -29,6 +30,7 @@ from app.domain.models import Company, ReportRun, SavedReport
 from app.services.email_sender import send_text_email
 
 ACTOR = "scheduler"
+logger = logging.getLogger("peaops.report_scheduler")
 
 # Distributed leader lease (Redis, when PEAOPS_REDIS_URL is configured):
 # exactly one replica sweeps per tick via SET NX EX; the lease is released
@@ -75,7 +77,7 @@ def run_due_reports(db: Session, now: datetime) -> list[ReportRun]:
                             parameters_json=json.dumps(parameters, sort_keys=True),
                             status="completed", row_count=row_count, generated_by=ACTOR,
                             result_json=json.dumps(result, default=str, sort_keys=True))
-        except Exception as exc:  # noqa: BLE001 - a failed run must not kill the sweep
+        except Exception as exc:
             db.rollback()
             run = ReportRun(company_id=saved.company_id, saved_report_id=saved.id,
                             report_type=saved.report_type,
@@ -129,8 +131,8 @@ def _scheduler_tick() -> bool:
     if client is not None:
         try:
             acquired = acquire_scheduler_lease(client, token, settings.scheduler_lock_ttl_seconds)
-        except Exception as exc:  # noqa: BLE001
-            print(f"report scheduler: lease unavailable ({exc}); skipping tick")
+        except Exception as exc:
+            logger.warning("lease unavailable (%s); skipping tick", exc)
             return False
         if not acquired:
             return False
@@ -147,8 +149,8 @@ def _worker_loop(interval_seconds: int = 60) -> None:
     while True:
         try:
             _scheduler_tick()
-        except Exception as exc:  # noqa: BLE001 - keep the worker alive
-            print(f"report scheduler tick failed: {exc}")
+        except Exception as exc:
+            logger.exception("report scheduler tick failed: %s", exc)
         time.sleep(interval_seconds)
 
 

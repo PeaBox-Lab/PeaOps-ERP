@@ -13,7 +13,7 @@ target-version = "py312"
 line-length = 120
 
 [lint]
-select = ["E4", "E7", "E9", "F", "B", "UP", "SIM", "C4", "PIE"]
+select = ["E4", "E7", "E9", "F", "B", "UP", "SIM", "C4", "PIE", "RUF", "T20"]
 ignore = [
     "E701", # multiple statements on one line (colon) -- see header
     "E702", # multiple statements on one line (semicolon) -- see header
@@ -44,3 +44,5 @@ extend-immutable-calls = [
 # Frozen, verbatim v0.8.0 snapshot used only by migration 0001: never
 # modernized (see its module docstring).
 "alembic/baseline_models_0001.py" = ["UP042"]
+# CLI bootstrap script: printing is its user interface (run from a shell).
+"scripts_bootstrap_admin.py" = ["T201"]

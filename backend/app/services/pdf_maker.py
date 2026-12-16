@@ -37,9 +37,7 @@ def build_document(company_name: str, company_code: str, company_currency: str, 
     body.append(party_tbl)
     body.append(Spacer(1, 6))
     headers = ['#', 'Description', 'Qty', 'Unit Price', 'Tax %', 'Net']
-    rows = [headers] + lines
-    for _, _, _, _, _, _ in rows[1:]:
-        pass
+    rows = [headers, *lines]
     rows.append(['', Paragraph('<b>Totals</b>', normal), '', '', '', ''])
     for label, value in totals:
         rows.append(['', '', '', Paragraph(f"<b>{pdf_text(label)}</b>" if label.lower() in {'total','grand total'} else pdf_text(label), normal), '', f"{value:.2f}" if isinstance(value, (int, float)) else str(value)])

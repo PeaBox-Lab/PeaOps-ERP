@@ -19,6 +19,9 @@
 ### Verification
 `ruff check backend` clean, `npm run lint` clean, `tsc`/build clean, backend **263 passed + 1 skipped**, Playwright **11/11**, `repository_check` OK, MANIFEST regenerated.
 
+### Follow-up (2026-12-16): RUF + T20 enabled
+- Added ruff's own correctness rules and the print-statement rule. Stale `noqa` directives removed (14), unused unpacked variables renamed (19), `[headers, *lines]` packing (and a dead no-op loop removed from `pdf_maker`), and startup/scheduler `print`s replaced with module loggers (`peaops.startup`, `peaops.report_scheduler`). The CLI bootstrap script keeps `print` via a documented per-file ignore. The intentional side-effect imports in alembic scripts are annotated `# noqa: F401 - registers every model on Base.metadata` (verified: F401 satisfied and the directive is now recognized as used).
+
 ### Follow-up (same day): bugbear enabled
 - Added the `B` rules. `B008` is configured (not ignored): FastAPI's parameter functions and the project's `require_permission` factory are declared immutable calls. All **66 `B904`** raise-without-from sites now chain their exception (`from exc`, binding `except … as exc` where needed) via a reviewed AST-assisted fix; the `B905` zip site documents its intentional unequal lengths with `strict=False`.
 

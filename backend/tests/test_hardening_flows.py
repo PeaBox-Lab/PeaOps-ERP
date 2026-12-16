@@ -276,7 +276,7 @@ def _enroll_mfa(company_id: int):
 
 def test_mfa_reset_requires_password_or_refresh_token():
     company_id, _ = _seed_company("MFARESET")
-    secret, login = _enroll_mfa(company_id)
+    _secret, login = _enroll_mfa(company_id)
     headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
 
     # A bare stolen access token is not enough to disable MFA.

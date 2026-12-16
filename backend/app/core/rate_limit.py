@@ -122,7 +122,7 @@ def _redis_allow(key: str, limit: int, now: float):
             f"{now}:{uuid.uuid4().hex}",
         )
         return bool(result)
-    except Exception:  # noqa: BLE001 - caller falls back to the in-process limiter
+    except Exception:
         return None
 
 

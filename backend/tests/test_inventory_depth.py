@@ -87,7 +87,7 @@ def test_fifo_rules():
 
 # ---- API ----
 def test_fifo_receipt_and_issue_updates_lots_and_balance():
-    company_id, user_id, item_id, wh_id = _seed("FIFO")
+    company_id, _user_id, item_id, wh_id = _seed("FIFO")
     headers = _auth(company_id)
     _policy(company_id, item_id, wh_id, headers, costing="fifo", tracking="lot")
 
@@ -129,7 +129,7 @@ def test_fifo_receipt_and_issue_updates_lots_and_balance():
 
 
 def test_lot_register_create_and_expiry_listing():
-    company_id, user_id, item_id, wh_id = _seed("LOT")
+    company_id, _user_id, item_id, wh_id = _seed("LOT")
     headers = _auth(company_id)
     _policy(company_id, item_id, wh_id, headers, costing="fifo", tracking="lot")
 
@@ -154,7 +154,7 @@ def test_lot_register_create_and_expiry_listing():
 
 
 def test_cycle_count_adjusts_to_counted_quantity():
-    company_id, user_id, item_id, wh_id = _seed("CYC")
+    company_id, _user_id, item_id, wh_id = _seed("CYC")
     headers = _auth(company_id)
     _policy(company_id, item_id, wh_id, headers, costing="weighted_average", tracking="none")
     _receive(company_id, item_id, wh_id, headers, 20, 10)

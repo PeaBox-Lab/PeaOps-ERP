@@ -97,7 +97,7 @@ def _sync(company_id: int, headers: dict, **kwargs):
 
 
 def test_subledger_sync_is_idempotent_and_reversals_respect_closed_periods():
-    company_id, accounts, _, suffix = _seed("FIN")
+    company_id, _accounts, _, suffix = _seed("FIN")
     headers = _auth(company_id)
     party_id = _customer(company_id, headers, suffix)
     invoice_id = _invoice(company_id, headers, party_id, suffix)
@@ -165,7 +165,7 @@ def test_budget_variance_and_cash_flow_reflect_posted_entries():
 
 
 def test_bank_reconciliation_matches_and_posts_unmatched_lines():
-    company_id, accounts, bank_id, suffix = _seed("BNK")
+    company_id, _accounts, bank_id, suffix = _seed("BNK")
     headers = _auth(company_id)
     recon = client.post(f"/api/v1/bank-reconciliations?company_id={company_id}&bank_account_id={bank_id}"
                         f"&statement_date={date.today()}&opening_balance=0&closing_balance=1500", json={}, headers=headers)
@@ -209,7 +209,7 @@ def test_bank_reconciliation_matches_and_posts_unmatched_lines():
 
 
 def test_multi_currency_revaluation_posts_once():
-    company_id, accounts, _, suffix = _seed("FXR")
+    company_id, _accounts, _, suffix = _seed("FXR")
     headers = _auth(company_id)
     client.post("/api/v1/finance/currencies", json={"company_id": company_id, "code": "USD",
                                                     "name": "US Dollar", "symbol": "$"}, headers=headers)
@@ -265,7 +265,7 @@ def test_fixed_asset_capitalize_depreciate_and_dispose():
 
 
 def test_credit_note_post_and_reverse():
-    company_id, accounts, _, suffix = _seed("CND")
+    company_id, _accounts, _, suffix = _seed("CND")
     headers = _auth(company_id)
     party_id = _customer(company_id, headers, suffix)
     invoice_id = _invoice(company_id, headers, party_id, suffix)
@@ -289,7 +289,7 @@ def test_credit_note_post_and_reverse():
 
 
 def test_finance_endpoints_are_tenant_scoped():
-    company_a, accounts_a, _, suffix = _seed("FCA")
+    company_a, accounts_a, _, _suffix = _seed("FCA")
     company_b, _, _, _ = _seed("FCB")
     header_b = _auth(company_b)
 
@@ -303,7 +303,7 @@ def test_finance_endpoints_are_tenant_scoped():
 
 
 def test_foreign_currency_documents_post_base_amounts():
-    company_id, accounts, bank_id, suffix = _seed("FXB")
+    company_id, _accounts, bank_id, suffix = _seed("FXB")
     headers = _auth(company_id)
     party_id = _customer(company_id, headers, suffix)
     invoice_id = _invoice(company_id, headers, party_id, suffix, amount=1000,
@@ -366,7 +366,7 @@ def test_reversals_cancel_in_reports_and_budget_variance():
 
 
 def test_grn_sync_uses_received_quantity():
-    company_id, accounts, _, suffix = _seed("GRN")
+    company_id, _accounts, _, suffix = _seed("GRN")
     headers = _auth(company_id)
     with SessionLocal() as db:
         supplier = Party(company_id=company_id, party_type="supplier",
@@ -426,7 +426,7 @@ def test_disposal_accounts_for_impairment():
 
 def test_finance_post_permission_is_enforced():
     _, _, _, _ = _seed("CTRL", ("data:view", "finance:post"))
-    controller_id, accounts, _, suffix = _seed("CTRL2", ("data:view", "finance:post"))
+    controller_id, accounts, _, _suffix = _seed("CTRL2", ("data:view", "finance:post"))
     controller_headers = _auth(controller_id)
     created = client.post("/api/v1/finance/budgets", json={
         "company_id": controller_id, "name": "Controller budget",
@@ -450,7 +450,7 @@ def test_finance_post_permission_is_enforced():
 
 
 def test_finance_path_id_endpoints_are_tenant_scoped():
-    company_a, accounts_a, bank_a, suffix = _seed("TNA")
+    company_a, _accounts_a, bank_a, suffix = _seed("TNA")
     company_b, _, _, _ = _seed("TNB")
     headers_a, headers_b = _auth(company_a), _auth(company_b)
     party_id = _customer(company_a, headers_a, suffix)
@@ -537,7 +537,7 @@ def test_invoice_post_without_profile_is_atomic():
 
 
 def test_payment_create_posts_gl_atomically():
-    company_id, accounts, bank_id, suffix = _seed("ATOMICPAY")
+    company_id, _accounts, bank_id, suffix = _seed("ATOMICPAY")
     headers = _auth(company_id)
     party_id = _customer(company_id, headers, suffix)
 

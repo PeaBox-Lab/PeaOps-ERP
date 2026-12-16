@@ -399,7 +399,7 @@ def test_work_order_postings_hit_gl():
     """Issue: Dr clearing(WIP) / Cr inventory. Receipt: Dr FG inventory / Cr clearing."""
     company_id, suffix, ids = _seed("WOGL")
     headers = _auth(company_id)
-    inv_id, clearing_id, expense_id = _seed_gl_profiles(company_id)
+    inv_id, clearing_id, _expense_id = _seed_gl_profiles(company_id)
     _receive(company_id, suffix, ids, headers, ids["component"], 12, unit_price="10")
 
     wo = client.post("/api/v1/work-orders", json={

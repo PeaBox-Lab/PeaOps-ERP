@@ -46,7 +46,7 @@ def _post(path: str, payload: dict) -> dict:
         try:
             body = exc.response.json()
             detail = str(body.get("message") or body.get("error") or "") if isinstance(body, dict) else ""
-        except Exception:  # noqa: BLE001 - best-effort error extraction
+        except Exception:
             detail = ""
         raise GstApiError(f"GST gateway returned HTTP {exc.response.status_code}"
                           + (f": {detail}" if detail else "")) from exc
