@@ -1,6 +1,10 @@
 
 # Changelog
 
+## Unreleased — E2E coverage for revamp pages
+### Tests
+- Playwright now asserts reachability of the pages added in the revamp: GSTR inward, ITC summary, number sequences, milestones, report runs, goods receipts, knowledge base, CSAT summary and the own-account MFA page. Suite: **12/12 passed** live.
+
 ## Unreleased — Documentation accuracy pass
 ### Changed
 - **`docs/FEATURE_CATALOG.md`** refreshed against the running app (2026-12-16): MFA, tax engine (GST e-invoicing), bank reconciliation, fixed assets, budgets, treasury, FX, consolidation (partial), CRM, landed costs, cycle counting, FIFO valuation, lot/serial tracking, projects/milestones, service desk (KB/CSAT), SSO/MFA, exports and scheduled reports now reflect what ships; remaining gaps (customer portal, WMS/barcode, MRP/quality, payment gateways, EDI, i18n, attachments upload) stay marked missing. The stale feature-driven roadmap section now points at the maintained roadmaps.

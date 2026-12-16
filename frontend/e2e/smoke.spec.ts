@@ -124,3 +124,21 @@ test('service desk page is reachable', async ({ page }) => {
   await expect(page.locator('h1:has-text("Service tickets")')).toBeVisible();
   await expect(page.locator('button:has-text("Create")')).toBeVisible();
 });
+
+test('pages added in the revamp are reachable', async ({ page }) => {
+  const pages: Array<[string, string]> = [
+    ['#/finance/gst-inward', 'GSTR inward'],
+    ['#/finance/itc-summary', 'ITC summary'],
+    ['#/finance/number-sequences', 'Number sequences'],
+    ['#/projects/milestones', 'Milestones'],
+    ['#/reports/report-runs', 'Report runs'],
+    ['#/procurement/goods-receipts', 'Goods receipts'],
+    ['#/service/kb', 'Knowledge base'],
+    ['#/service/csat', 'CSAT summary'],
+    ['#/admin/mfa', 'MFA (TOTP)'],
+  ];
+  for (const [hash, title] of pages) {
+    await page.goto(`${BASE}/${hash}`, { waitUntil: 'domcontentloaded' });
+    await expect(page.locator(`h1:has-text("${title}")`)).toBeVisible();
+  }
+});
