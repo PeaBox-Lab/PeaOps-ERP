@@ -1,6 +1,15 @@
 
 # Changelog
 
+## Unreleased — Documentation accuracy pass
+### Changed
+- **`docs/FEATURE_CATALOG.md`** refreshed against the running app (2026-12-16): MFA, tax engine (GST e-invoicing), bank reconciliation, fixed assets, budgets, treasury, FX, consolidation (partial), CRM, landed costs, cycle counting, FIFO valuation, lot/serial tracking, projects/milestones, service desk (KB/CSAT), SSO/MFA, exports and scheduled reports now reflect what ships; remaining gaps (customer portal, WMS/barcode, MRP/quality, payment gateways, EDI, i18n, attachments upload) stay marked missing. The stale feature-driven roadmap section now points at the maintained roadmaps.
+- **`docs/USER_GUIDE.md`**: module list matches the current navigation (Finance merged with groups, Service desk and Integrations added; Consolidation & Treasury is a Finance group), tabs described as they render now (labelled create tabs, Actions tab, row-selection detail panel), exports point to the in-app buttons and note `/docs` is disabled in production.
+- Login screen no longer advertises a stale test count.
+
+### Verification
+`tsc`, `oxlint` and the production build pass; `repository_check.py` and `git diff --check` clean.
+
 ## Unreleased — Lint gates adopted from AGENTS.md (ruff + oxlint)
 ### Added
 - **Backend `ruff` gate** (`backend/ruff.toml`): correctness rules E4/E7/E9/F plus modernization UP, simplification SIM, comprehension C4 and PIE, with E701/E702 excluded (documented: the compact one-line house style is a separate reformat decision) and one per-file ignore for the frozen v0.8.0 baseline snapshot. 1,500+ findings triaged: unused imports/variables removed, imports split, `== True` → `.is_(True)`, lambdas → `def`, ambiguous names renamed, nested ifs collapsed, `contextlib.suppress` for best-effort lease release, `StrEnum` for status enums, duplicate `SmtpSettingCreate` fields removed, UTC constant modernized, and two migration table-existence checks simplified.

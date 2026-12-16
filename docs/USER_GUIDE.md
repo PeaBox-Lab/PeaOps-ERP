@@ -10,19 +10,26 @@ Sign in with your **Company ID**, **username** and **password**. If your account
 (see Pilot seeding) are company `1`, user `admin`, password `Admin@123456` — change these before real use.
 
 ### 2. Navigate
-After sign-in you land on the **Overview** dashboard (live readiness, request counters, your permissions).
-Use the sidebar for modules: Overview, and each business module (Finance, Sales, Procurement, Inventory,
-CRM, Manufacturing, Projects, HR & Payroll, Maintenance & Assets, Consolidation & Treasury, Reports, Administration, Platform).
+After sign-in you land on the **Overview** dashboard (KPIs, alerts, charts, quick actions).
+Use the sidebar for modules: Overview, Finance, Sales, Procurement, Inventory, Manufacturing, Projects,
+CRM, HR & Payroll, Maintenance & Assets, Service desk, Reports, Administration, Integrations, Platform.
+Finance groups its pages (Accounting & GL, Receivables & payables, Banking & treasury, Budgets/FX &
+assets, India tax GST/TDS); old `finance-core/*` and `finance-ops/*` links still resolve. Each module
+also has a page strip at the top, and the top bar has a breadcrumb, a **Find a page** search and your
+current company.
 
 ### 3. View and create records
-Every module page has three tabs:
+Every module page has up to three tabs:
 
-- **View** — list of records for your company (live from the API). Table columns show all fields.
-- **Create** — a guided form for that document type. Dropdowns load customers, suppliers, bank accounts,
-  BOMs, assets, POs etc. from the system. Repeating line items (quotes, orders, requests) use the
-  on-line editor with add/remove rows.
-- **Action** — one-click or parameterised actions on a record, e.g. Post invoice, Send quote, Allocate payment,
-  Convert quote→order, Post monthly depreciation, Approve, Verify MFA.
+- **View** — list of records for your company (live from the API). Click a row to select it: a
+  detail panel shows its fields and the tab bar offers a shortcut to its actions.
+- **Create** (tab label varies, e.g. "New invoice", "Save connection") — a guided form for that document
+  type. Dropdowns load customers, suppliers, bank accounts, BOMs, assets, POs etc. from the system.
+  Repeating line items (quotes, orders, requests) use the on-line editor with add/remove rows.
+  Settings pages are prefilled edit forms ("Edit settings").
+- **Actions** — one-click or parameterised actions on the selected record, e.g. Post invoice, Send quote,
+  Allocate payment, Convert quote→order, Download PDF, View payslip detail, Approve, Verify MFA.
+  Read-only users still see read-only actions (PDFs, exports, detail views) their permissions allow.
 
 Most create actions in the Finance module also have live validation (e.g. journal entries must balance).
 
@@ -33,16 +40,20 @@ Most create actions in the Finance module also have live validation (e.g. journa
 - **Inventory:** set reorder policies → record movements → watch reorder alerts → transfer stock.
 - **HR & payroll:** create departments/designations → add employees → mark attendance → open leave balances → apply and approve leave → save salary structures → generate payroll → review payslips. Expense claims use the same approval model.
 - **Projects:** create a project/task → log time in HR & Payroll → Projects → View project profitability.
+- **Service desk:** create a ticket → comment → update status (SLA from priority) → record CSAT feedback
+  once resolved → publish answers in the Knowledge base.
 - **Reports:** open Reports module → pick KPI / statement / performance → save the report → schedule it.
 
 ### 5. Approvals and maker-checker
 High-risk actions (journal post, credit override, manual inventory adjustment, role assignment) need an approved
 maker-checker record. Create a request in **Administration → Approvals**, and a different user approves it.
 
-### 6. Exports
-Invoice CSV: `/api/v1/invoices/export.csv` · Invoice Excel: `/api/v1/invoices/export.xlsx` ·
-Trial balance CSV: `/api/v1/reports/export/trial-balance.csv`. Use the browser download URL with your session, or
-explore all endpoints in **API Explorer** (`/docs`).
+### 6. Exports and the API
+Prefer the in-app buttons: Invoices → Actions → **Export CSV / Export XLSX / Download PDF**,
+Trial balance → **Export trial balance CSV**, and PDF actions on quotes, orders and POs.
+The same endpoints are available directly (`/api/v1/invoices/export.csv`,
+`/api/v1/invoices/export.xlsx`, `/api/v1/reports/export/trial-balance.csv`) and the full API is
+documented at **`/docs`** when the deployment enables it (it is disabled in production).
 
 
 
