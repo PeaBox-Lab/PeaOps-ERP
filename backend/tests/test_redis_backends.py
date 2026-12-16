@@ -25,6 +25,7 @@ class FakeRedis:
     def __init__(self):
         self.zsets: dict[str, dict[str, float]] = {}
         self.kv: dict[str, str] = {}
+        self.expiry: dict[str, int | None] = {}
         self.fail = False
 
     # --- commands used by rate_limit / scheduler lease ---
@@ -56,6 +57,7 @@ class FakeRedis:
         if nx and key in self.kv:
             return None
         self.kv[key] = value
+        self.expiry[key] = ex
         return True
 
     def get(self, key):
@@ -63,6 +65,7 @@ class FakeRedis:
 
     def delete(self, key):
         self.kv.pop(key, None)
+        self.expiry.pop(key, None)
         self.zsets.pop(key, None)
         return 1
 
@@ -101,6 +104,7 @@ def test_rate_limit_falls_back_to_inprocess_when_redis_down(fake_redis):
 
 def test_scheduler_lease_excludes_other_replica(fake_redis):
     assert report_scheduler.acquire_scheduler_lease(fake_redis, "token-a", 60) is True
+    assert fake_redis.expiry[report_scheduler.LOCK_KEY] == 60
     assert report_scheduler.acquire_scheduler_lease(fake_redis, "token-b", 60) is False
     # Wrong-token release is a no-op (compare-and-delete).
     report_scheduler.release_scheduler_lease(fake_redis, "token-b")
@@ -112,7 +116,7 @@ def test_scheduler_lease_excludes_other_replica(fake_redis):
 def test_scheduler_tick_skips_when_lease_held_elsewhere(fake_redis, monkeypatch):
     fake_redis.set(report_scheduler.LOCK_KEY, "other-replica", nx=True, ex=600)
     calls = []
-    monkeypatch.setattr(report_scheduler, "run_due_reports", lambda db, now: calls.append(1) or [])
+    monkeypatch.setattr(report_scheduler, "run_due_reports", lambda _db, _now: calls.append(1) or [])
 
     class _Ctx:
         def __enter__(self):

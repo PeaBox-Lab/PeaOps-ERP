@@ -220,7 +220,7 @@ def _fetch_json(connection: PeaworkConnection, path: str) -> Any:
 def _map_entries(db: Session, connection: PeaworkConnection, export) -> tuple[list[tuple[int, Decimal, str]], list[tuple[int, Decimal, str]]]:
     mappings = parse_account_mappings(connection.account_mappings_json)
     debits: list[tuple[int, Decimal, str]] = []
-    credits: list[tuple[int, Decimal, str]] = []
+    credit_lines: list[tuple[int, Decimal, str]] = []
     for label, debit, credit in export.entries:
         account_id = resolve_account(label, connection, mappings)
         if not account_id:
@@ -229,9 +229,9 @@ def _map_entries(db: Session, connection: PeaworkConnection, export) -> tuple[li
         if debit > 0:
             debits.append((account_id, debit, memo))
         if credit > 0:
-            credits.append((account_id, credit, memo))
-    _require_company_accounts(db, connection.company_id, [row[0] for row in debits + credits])
-    return debits, credits
+            credit_lines.append((account_id, credit, memo))
+    _require_company_accounts(db, connection.company_id, [row[0] for row in debits + credit_lines])
+    return debits, credit_lines
 
 
 def _map_claim(db: Session, connection: PeaworkConnection, claim) -> tuple[int, int]:
@@ -301,7 +301,7 @@ def _post_payroll_bundle(db: Session, connection: PeaworkConnection, run_raw: di
     if prior:
         raise HTTPException(409, "Payroll run is already posted; reverse its journal before posting a revised finalization")
 
-    debits, credits = _map_entries(db, connection, export)
+    debits, credit_lines = _map_entries(db, connection, export)
     event = IntegrationEvent(company_id=connection.company_id, idempotency_key=key,
                              process_type=PROCESS_TYPE, source_type=SOURCE_TYPE,
                              source_id=run["id"], status="processing")
@@ -311,7 +311,7 @@ def _post_payroll_bundle(db: Session, connection: PeaworkConnection, run_raw: di
     entry = _post_source_journal(
         db, connection.company_id, at_date,
         f"PAYROLL-{run['name'][:40]}", f"PeaWork payroll run {run['name']}",
-        debits, credits, source_type=SOURCE_TYPE, source_id=run["id"], actor=actor,
+        debits, credit_lines, source_type=SOURCE_TYPE, source_id=run["id"], actor=actor,
     )
     if entry is None:
         raise HTTPException(409, "Payroll run was claimed by a concurrent integration; retry after it completes")

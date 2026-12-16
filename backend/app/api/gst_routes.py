@@ -67,7 +67,7 @@ class TdsRateCreate(BaseModel):
     active: bool = True
 
 
-def _record_view(db: Session, record: EInvoiceRecord, invoice_number: str = "", replayed: bool = False) -> dict:
+def _record_view(_db: Session, record: EInvoiceRecord, invoice_number: str = "", replayed: bool = False) -> dict:
     return {
         "id": record.id, "company_id": record.company_id, "invoice_id": record.invoice_id,
         "invoice_number": invoice_number, "status": record.status, "irn": record.irn,

@@ -22,7 +22,7 @@ def resolve_smtp(db):
         return (obj.host, obj.port, obj.username, decrypt_secret(obj.password), obj.from_address or obj.username, obj.use_tls)
     return (None,)
 
-def build_multipart(company_name, doc_number, document_type, to_email, subject, body_text, pdf_bytes, filename):
+def build_multipart(company_name, _doc_number, _document_type, to_email, subject, body_text, pdf_bytes, filename):
     msg = MIMEMultipart()
     msg['From'] = f"{company_name} <noreply@peaops.local>"
     msg['To'] = to_email
@@ -69,7 +69,7 @@ def send_text_email(db, to_email, subject, body_text, attachment_bytes=None, fil
     return {"sent": True, "to": to_email, "subject": subject}
 
 
-def send_email(db, company_name, doc_number, document_type, to_email, subject, body_text, pdf_bytes, filename):
+def send_email(db, _company_name, _doc_number, _document_type, to_email, subject, body_text, pdf_bytes, filename):
     host, port, username, password, from_addr, use_tls = resolve_smtp(db)
     if host is None:
         link = f"mailto:{to_email}?subject={subject}&body={body_text}"

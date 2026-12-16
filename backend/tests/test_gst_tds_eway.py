@@ -111,7 +111,7 @@ class _FakeResponse:
 def fake_gst(monkeypatch):
     calls = []
 
-    def fake_post(url, json=None, headers=None, timeout=None):
+    def fake_post(url, json=None, **_kwargs):
         calls.append({"url": url, "json": json})
         if "/eway/cancel" in url:
             return _FakeResponse({"ewbNo": json["ewbNo"], "cancelled": True})
@@ -155,7 +155,8 @@ def test_eway_generate_idempotent_and_cancel(fake_gst):
     assert cancelled.json()["status"] == "cancelled" and cancelled.json()["cancelled_at"]
 
 
-def test_eway_guards(fake_gst, monkeypatch):
+@pytest.mark.usefixtures("fake_gst")
+def test_eway_guards(monkeypatch):
     company_id, ids = _seed("EWAYG")
     headers = _auth(company_id)
     voided_id, _ = _delivery(company_id, ids["customer"], ids["wh"], status="voided")

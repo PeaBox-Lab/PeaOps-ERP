@@ -91,19 +91,19 @@ def _bundle(run_id: str = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", *, currency: s
         {"account": "PF Payable", "debit": 0.0, "credit": 20000.0},
         {"account": "Bank / Salary Clearing (INR)", "debit": 0.0, "credit": 80000.0},
     ]
-    debits, credits = 100000.0, 100000.0
+    debits, credit_total = 100000.0, 100000.0
     if include_employer:
         entries.extend([
             {"account": "Employer Statutory Contribution Expense", "debit": 5000.0, "credit": 0.0},
             {"account": "Employer Statutory Contribution Payable", "debit": 0.0, "credit": 5000.0},
         ])
         debits += 5000.0
-        credits += 5000.0
+        credit_total += 5000.0
     run = {"id": run_id, "name": "November payroll", "status": status, "currency": currency,
            "finalized_at": finalized_at, "frozen": True, "pay_date": "2026-11-30",
            "period_start": "2026-11-01", "period_end": "2026-11-30"}
     export = {"run_id": run_id, "name": "November payroll", "currency": currency,
-              "entries": entries, "total_debit": debits, "total_credit": credits, "balanced": True}
+              "entries": entries, "total_debit": debits, "total_credit": credit_total, "balanced": True}
     return run, export
 
 
@@ -164,7 +164,7 @@ def test_pull_uses_hrms_api_and_rejects_unfinalized_runs(monkeypatch):
     _save_connection(company_id, accounts, headers)
     run, export = _bundle(run_id="bbbbbbbb-cccc-dddd-eeee-ffffffffffff")
 
-    def fake_fetch(connection, path):
+    def fake_fetch(_connection, path):
         if path == "/api/v1/payroll-runs":
             return [run]
         if path.endswith("/accounting-export"):
@@ -179,7 +179,7 @@ def test_pull_uses_hrms_api_and_rejects_unfinalized_runs(monkeypatch):
 
     draft, draft_export = _bundle(run_id="cccccccc-dddd-eeee-ffff-111111111111", status="approved",
                                   finalized_at="2026-11-30T11:00:00")
-    monkeypatch.setattr(peawork_routes, "_fetch_json", lambda connection, path: [draft] if path.endswith("payroll-runs") else draft_export)
+    monkeypatch.setattr(peawork_routes, "_fetch_json", lambda _connection, path: [draft] if path.endswith("payroll-runs") else draft_export)
     blocked = client.post("/api/v1/integrations/peawork/payroll-runs/pull",
                           json={"company_id": company_id, "run_id": draft["id"]}, headers=headers)
     assert blocked.status_code == 400, blocked.text
@@ -315,21 +315,21 @@ def test_expense_claim_pull_uses_hrms_api_and_rejects_non_terminal_claims(monkey
     headers = _auth(company_id)
     _save_connection(company_id, accounts, headers)
 
-    monkeypatch.setattr(peawork_routes, "_fetch_json", lambda connection, path: _claim())
+    monkeypatch.setattr(peawork_routes, "_fetch_json", lambda _connection, _path: _claim())
     pulled = client.post("/api/v1/integrations/peawork/expense-claims/pull",
                          json={"company_id": company_id, "claim_id": 43}, headers=headers)
     assert pulled.status_code == 200, pulled.text
     assert pulled.json()["journal_entry_id"]
 
     monkeypatch.setattr(peawork_routes, "_fetch_json",
-                        lambda connection, path: _claim(claim_id=44, status="approved"))
+                        lambda _connection, _path: _claim(claim_id=44, status="approved"))
     blocked = client.post("/api/v1/integrations/peawork/expense-claims/pull",
                           json={"company_id": company_id, "claim_id": 44}, headers=headers)
     assert blocked.status_code == 400, blocked.text
     assert "reimbursed" in blocked.json()["detail"].lower()
 
     monkeypatch.setattr(peawork_routes, "_fetch_json",
-                        lambda connection, path: _claim(claim_id=45, org_id="99999999-9999-9999-9999-999999999999"))
+                        lambda _connection, _path: _claim(claim_id=45, org_id="99999999-9999-9999-9999-999999999999"))
     crossed = client.post("/api/v1/integrations/peawork/expense-claims/pull",
                           json={"company_id": company_id, "claim_id": 45}, headers=headers)
     assert crossed.status_code == 400, crossed.text
@@ -445,10 +445,10 @@ def test_peawork_egress_blocks_private_resolution_and_honours_allowlist(monkeypa
     connection = PeaworkConnection(company_id=1, organization_id=ORG_ID,
                                    base_url="https://hr.example.test", credential_env=TOKEN_ENV)
 
-    def fake_private(host, port, proto=0, *args, **kwargs):
+    def fake_private(_host, port, _proto=0, *_args, **_kwargs):
         return [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("10.0.0.9", port))]
 
-    def fake_public(host, port, proto=0, *args, **kwargs):
+    def fake_public(_host, port, _proto=0, *_args, **_kwargs):
         return [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
 
     monkeypatch.setattr(settings, "peawork_allowed_hosts", "")
@@ -480,7 +480,7 @@ def test_peawork_fetch_disables_redirects(monkeypatch):
     monkeypatch.setenv(TOKEN_ENV, "service-session-token")
     monkeypatch.setattr(settings, "peawork_allowed_hosts", "")
     monkeypatch.setattr(peawork_routes.socket, "getaddrinfo",
-                        lambda host, port, proto=0, *a, **k: [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))])
+                        lambda _host, port, _proto=0, *_a, **_k: [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))])
     captured = {}
 
     class _Response:

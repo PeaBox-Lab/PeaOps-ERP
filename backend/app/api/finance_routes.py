@@ -216,15 +216,15 @@ def _link_document(db: Session, company_id: int, source_type: str, source_id: st
 
 
 def _post_journal(db: Session, company_id: int, posting_date: date, reference: str, description: str,
-                  debits: list[tuple[int, Decimal, str]], credits: list[tuple[int, Decimal, str]],
+                  debits: list[tuple[int, Decimal, str]], credit_lines: list[tuple[int, Decimal, str]],
                   *, source_type: str | None = None, source_id: str | None = None,
                   reversal_of_id: int | None = None, actor: str = "system") -> JournalEntry:
     total_debit = sum((_money(amount) for _, amount, _ in debits), ZERO)
-    total_credit = sum((_money(amount) for _, amount, _ in credits), ZERO)
+    total_credit = sum((_money(amount) for _, amount, _ in credit_lines), ZERO)
     if total_debit <= ZERO or abs(total_debit - total_credit) > Decimal("0.01"):
         raise HTTPException(400, "Generated journal must be balanced and non-zero")
     _require_open_period(db, company_id, posting_date)
-    account_ids = [account_id for account_id, _, _ in debits + credits]
+    account_ids = [account_id for account_id, _, _ in debits + credit_lines]
     validate_account_ids(db, company_id, account_ids)
     entry = JournalEntry(company_id=company_id, reference=reference[:60], description=description[:240],
                          posting_date=posting_date, status="posted", posted_at=utcnow(),
@@ -232,7 +232,7 @@ def _post_journal(db: Session, company_id: int, posting_date: date, reference: s
                          reversal_of_id=reversal_of_id)
     for account_id, amount, memo in debits:
         entry.lines.append(JournalLine(account_id=account_id, debit=_money(amount), credit=ZERO, memo=memo[:240]))
-    for account_id, amount, memo in credits:
+    for account_id, amount, memo in credit_lines:
         entry.lines.append(JournalLine(account_id=account_id, debit=ZERO, credit=_money(amount), memo=memo[:240]))
     entry.assert_balanced()
     db.add(entry)
@@ -242,7 +242,7 @@ def _post_journal(db: Session, company_id: int, posting_date: date, reference: s
 
 
 def _post_source_journal(db: Session, company_id: int, posting_date: date, reference: str, description: str,
-                         debits: list[tuple[int, Decimal, str]], credits: list[tuple[int, Decimal, str]],
+                         debits: list[tuple[int, Decimal, str]], credit_lines: list[tuple[int, Decimal, str]],
                          *, source_type: str, source_id: str, relationship: str = "posts",
                          reversal_of_id: int | None = None, actor: str = "system") -> JournalEntry | None:
     """Post a generated journal and its link atomically.
@@ -253,7 +253,7 @@ def _post_source_journal(db: Session, company_id: int, posting_date: date, refer
     """
     try:
         with db.begin_nested():
-            entry = _post_journal(db, company_id, posting_date, reference, description, debits, credits,
+            entry = _post_journal(db, company_id, posting_date, reference, description, debits, credit_lines,
                                   source_type=source_type, source_id=source_id,
                                   reversal_of_id=reversal_of_id, actor=actor)
             _link_document(db, company_id, source_type, source_id, "journal_entry", str(entry.id), relationship)
@@ -270,10 +270,10 @@ def _reverse_journal(db: Session, entry_id: int, principal: dict, reversal_date:
         raise HTTPException(409, "A reversal entry cannot itself be reversed")
     debits = [(line.account_id, line.credit, f"Reversal of {entry.reference}: {line.memo}")
               for line in entry.lines if _money(line.credit) > ZERO]
-    credits = [(line.account_id, line.debit, f"Reversal of {entry.reference}: {line.memo}")
+    credit_lines = [(line.account_id, line.debit, f"Reversal of {entry.reference}: {line.memo}")
                for line in entry.lines if _money(line.debit) > ZERO]
     reversal = _post_source_journal(db, entry.company_id, reversal_date, f"REV-{entry.reference[:45]}",
-                                    f"Reversal of journal {entry.id}", debits, credits,
+                                    f"Reversal of journal {entry.id}", debits, credit_lines,
                                     source_type="reversal", source_id=str(entry.id),
                                     reversal_of_id=entry.id, actor=str(principal["sub"]))
     if reversal is None:
@@ -429,18 +429,18 @@ def revalue_foreign_currency(data: RevalueIn, db: Session = Depends(get_db),
             continue
         if invoice.invoice_type == "ar":
             if delta > 0:
-                debits, credits = [(ar_id, delta, "FX revaluation gain")], [(gain_id, delta, "FX revaluation gain")]
+                debits, credit_lines = [(ar_id, delta, "FX revaluation gain")], [(gain_id, delta, "FX revaluation gain")]
             else:
                 amount = -delta
-                debits, credits = [(loss_id, amount, "FX revaluation loss")], [(ar_id, amount, "FX revaluation loss")]
+                debits, credit_lines = [(loss_id, amount, "FX revaluation loss")], [(ar_id, amount, "FX revaluation loss")]
         else:
             if delta > 0:
-                debits, credits = [(loss_id, delta, "FX revaluation loss")], [(ap_id, delta, "FX revaluation loss")]
+                debits, credit_lines = [(loss_id, delta, "FX revaluation loss")], [(ap_id, delta, "FX revaluation loss")]
             else:
                 amount = -delta
-                debits, credits = [(ap_id, amount, "FX revaluation gain")], [(gain_id, amount, "FX revaluation gain")]
+                debits, credit_lines = [(ap_id, amount, "FX revaluation gain")], [(gain_id, amount, "FX revaluation gain")]
         entry = _post_source_journal(db, data.company_id, data.as_of, f"FX-{invoice.number[:45]}",
-                                     f"FX revaluation of {invoice.number}", debits, credits,
+                                     f"FX revaluation of {invoice.number}", debits, credit_lines,
                                      source_type="fx_revaluation", source_id=marker,
                                      relationship="revalues", actor=str(principal["sub"]))
         if entry is None:
@@ -627,12 +627,12 @@ def auto_match_bank(recon_id: int, data: AutoMatchIn, db: Session = Depends(get_
         for line in remaining:
             amount = _money(line.amount)
             if line.direction == "credit":
-                debits, credits = [(bank_gl, amount, line.description)], [(clearing_id, amount, line.description)]
+                debits, credit_lines = [(bank_gl, amount, line.description)], [(clearing_id, amount, line.description)]
             else:
-                debits, credits = [(clearing_id, amount, line.description)], [(bank_gl, amount, line.description)]
+                debits, credit_lines = [(clearing_id, amount, line.description)], [(bank_gl, amount, line.description)]
             entry = _post_source_journal(db, recon.company_id, line.statement_date,
                                          f"BST-{line.id}", f"Bank statement: {line.description}",
-                                         debits, credits, source_type="bank_statement", source_id=str(line.id), actor=str(principal["sub"]))
+                                         debits, credit_lines, source_type="bank_statement", source_id=str(line.id), actor=str(principal["sub"]))
             if entry is None:
                 continue
             line.matched_journal_id = entry.id
@@ -697,11 +697,11 @@ def post_note(note_id: int, data: NotePostIn, db: Session = Depends(get_db),
                                   "sales", "Sales returns" if note.note_type == "credit" else "Revenue")
     amount = _money(note.amount)
     if note.note_type == "credit":
-        debits, credits = [(revenue_id, amount, f"Credit note {note.number}")], [(ar_id, amount, f"Credit note {note.number}")]
+        debits, credit_lines = [(revenue_id, amount, f"Credit note {note.number}")], [(ar_id, amount, f"Credit note {note.number}")]
     else:
-        debits, credits = [(ar_id, amount, f"Debit note {note.number}")], [(revenue_id, amount, f"Debit note {note.number}")]
+        debits, credit_lines = [(ar_id, amount, f"Debit note {note.number}")], [(revenue_id, amount, f"Debit note {note.number}")]
     entry = _post_source_journal(db, note.company_id, note.note_date, f"CN-{note.number[:50]}",
-                                 note.reason or note.number, debits, credits,
+                                 note.reason or note.number, debits, credit_lines,
                                  source_type=f"{note.note_type}_note", source_id=str(note.id), actor=str(principal["sub"]))
     if entry is None:
         raise HTTPException(409, "Note is already posted")
@@ -771,17 +771,17 @@ def post_invoice_gl(db: Session, invoice: Invoice, actor: str = "system") -> Jou
     if invoice.invoice_type == "ar":
         ar_id, other_id = sales_profile.receivable_account_id, sales_profile.revenue_account_id
         label = "Revenue"
-        debits, credits = [(ar_id, amount, invoice.number)], [(other_id, amount, invoice.number)]
+        debits, credit_lines = [(ar_id, amount, invoice.number)], [(other_id, amount, invoice.number)]
     else:
         ar_id = procurement_profile.payable_account_id
         other_id = procurement_profile.expense_account_id or procurement_profile.inventory_account_id
         label = "Expense"
-        debits, credits = [(other_id, amount, invoice.number)], [(ar_id, amount, invoice.number)]
+        debits, credit_lines = [(other_id, amount, invoice.number)], [(ar_id, amount, invoice.number)]
     if not ar_id or not other_id:
         raise HTTPException(409, "Posting accounts not configured")
     return _post_source_journal(db, invoice.company_id, invoice.invoice_date,
                                 f"INV-{invoice.number[:48]}",
-                                f"{label} from invoice {invoice.number}", debits, credits,
+                                f"{label} from invoice {invoice.number}", debits, credit_lines,
                                 source_type="invoice", source_id=str(invoice.id), actor=actor)
 
 
@@ -811,7 +811,7 @@ def post_payment_gl(db: Session, payment: Payment, actor: str = "system") -> Jou
             raise HTTPException(409, "Receivable account not configured")
         # TCS: collect on receipts the same way TDS is withheld on payments.
         debits = [(bank_gl, amount, payment.reference)]
-        credits = [(ar_id, amount, payment.reference)]
+        credit_lines = [(ar_id, amount, payment.reference)]
         withheld = Decimal(getattr(payment, "tds_amount", 0) or 0)
         if withheld > 0:
             withheld_id = procurement_profile.tax_withheld_account_id
@@ -826,7 +826,7 @@ def post_payment_gl(db: Session, payment: Payment, actor: str = "system") -> Jou
         if not ap_id:
             raise HTTPException(409, "Payable account not configured")
         debits = [(ap_id, amount, payment.reference)]
-        credits = [(bank_gl, amount, payment.reference)]
+        credit_lines = [(bank_gl, amount, payment.reference)]
         withheld = Decimal(getattr(payment, "tds_amount", 0) or 0)
         if withheld > 0:
             withheld_id = procurement_profile.tax_withheld_account_id
@@ -834,11 +834,11 @@ def post_payment_gl(db: Session, payment: Payment, actor: str = "system") -> Jou
                 raise HTTPException(409, "Tax withheld account is not configured on the procurement posting profile")
             if withheld >= amount:
                 raise HTTPException(409, "Tax withheld amount must be less than the payment amount")
-            credits = [(bank_gl, amount - withheld, payment.reference),
+            credit_lines = [(bank_gl, amount - withheld, payment.reference),
                        (withheld_id, withheld, payment.reference)]
     return _post_source_journal(db, payment.company_id, payment.payment_date,
                                 f"PAY-{payment.reference[:48]}",
-                                f"Bank movement: {payment.reference}", debits, credits,
+                                f"Bank movement: {payment.reference}", debits, credit_lines,
                                 source_type="payment", source_id=str(payment.id), actor=actor)
 
 
@@ -1017,7 +1017,7 @@ def dispose_asset(asset_id: int, data: DisposeIn, db: Session = Depends(get_db),
     net = max(cost - accum, ZERO)
     proceeds = _money(data.proceeds)
     debits: list[tuple[int, Decimal, str]] = [(accum_account, accum, f"Disposal of {asset.name}")]
-    credits: list[tuple[int, Decimal, str]] = [(asset_account, cost, f"Disposal of {asset.name}")]
+    credit_lines: list[tuple[int, Decimal, str]] = [(asset_account, cost, f"Disposal of {asset.name}")]
     if proceeds > ZERO:
         if data.bank_account_id:
             bank = db.get(BankAccount, data.bank_account_id)
@@ -1029,12 +1029,12 @@ def dispose_asset(asset_id: int, data: DisposeIn, db: Session = Depends(get_db),
             debits.append((clearing, proceeds, "Disposal proceeds"))
     if proceeds > net:
         gain = _resolve_account(db, asset.company_id, data.gain_account_id, "fx_gain_account_id", "sales", "Disposal gain")
-        credits.append((gain, _money(proceeds - net), "Disposal gain"))
+        credit_lines.append((gain, _money(proceeds - net), "Disposal gain"))
     elif net > proceeds:
         loss = _resolve_account(db, asset.company_id, data.loss_account_id, "fx_loss_account_id", "sales", "Disposal loss")
         debits.append((loss, _money(net - proceeds), "Disposal loss"))
     entry = _post_source_journal(db, asset.company_id, data.disposal_date, f"DIS-{asset.code[:48]}",
-                                 f"Disposal of {asset.name}", debits, credits,
+                                 f"Disposal of {asset.name}", debits, credit_lines,
                                  source_type="asset_disposal", source_id=str(asset.id), actor=str(principal["sub"]))
     if entry is None:
         raise HTTPException(409, "Asset is already disposed")

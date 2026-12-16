@@ -85,7 +85,7 @@ def fake_nic(monkeypatch):
 
     calls = []
 
-    def fake_post(url, json=None, headers=None, timeout=None):
+    def fake_post(url, json=None, headers=None, **_kwargs):
         calls.append({"url": url, "json": json, "headers": headers})
         if url.endswith("/cancel"):
             return _FakeResponse({"irn": json["irn"], "cancelled": True})
@@ -126,7 +126,8 @@ def test_register_irn_persists_and_is_idempotent(fake_nic):
     assert len(fake_nic) == 1  # no second NIC call
 
 
-def test_register_irn_guards_and_unconfigured(fake_nic, monkeypatch):
+@pytest.mark.usefixtures("fake_nic")
+def test_register_irn_guards_and_unconfigured(monkeypatch):
     company_id, parties = _seed("GSTGUARD")
     headers = _auth(company_id)
     draft_id = _invoice(company_id, parties["b2b"], "INV-GST-DRAFT", status="draft")
@@ -148,7 +149,8 @@ def test_register_irn_guards_and_unconfigured(fake_nic, monkeypatch):
         assert record.status == "failed"
 
 
-def test_cancel_irn_flow(fake_nic):
+@pytest.mark.usefixtures("fake_nic")
+def test_cancel_irn_flow():
     company_id, parties = _seed("GSTCXL")
     headers = _auth(company_id)
     invoice_id = _invoice(company_id, parties["b2b"], "INV-GST-3")

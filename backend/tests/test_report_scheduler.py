@@ -39,7 +39,7 @@ def _auth(company_id: int):
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
-def _saved_report(company_id, headers, name="Daily TB", cron="0 9 * * *"):
+def _saved_report(company_id, headers, name="Daily TB"):
     r = client.post("/api/v1/reports/saved", json={
         "company_id": company_id, "name": name, "report_type": "trial_balance", "parameters": {},
     }, headers=headers)
@@ -205,7 +205,7 @@ def test_scheduled_run_delivers_by_email(monkeypatch):
 
     sent = {}
 
-    def fake_send(db, to_email, subject, body_text, attachment_bytes=None, filename=""):
+    def fake_send(_db, to_email, subject, _body_text, attachment_bytes=None, filename=""):
         sent.update({"to": to_email, "subject": subject, "filename": filename,
                      "attachment": attachment_bytes})
         return {"sent": True, "to": to_email, "subject": subject}
@@ -236,7 +236,7 @@ def test_scheduled_run_email_skipped_when_smtp_unconfigured(monkeypatch):
 
     # Shared DB may hold SMTP settings from other tests; force unconfigured.
     from app.core.config import settings as app_settings
-    monkeypatch.setattr(email_sender, "resolve_smtp", lambda db: (None,))
+    monkeypatch.setattr(email_sender, "resolve_smtp", lambda _db: (None,))
     monkeypatch.setattr(app_settings, "smtp_host", "")
     company_id, _ = _seed("SCHEDMAIL2")
     headers = _auth(company_id)

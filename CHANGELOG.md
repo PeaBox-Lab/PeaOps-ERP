@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — Lint groups extended: A (builtin shadowing) + ARG (unused arguments)
+### Changed
+- Enabled ruff `A` and `ARG` (rule set now E4/E7/E9/F/B/UP/SIM/C4/PIE/RUF/T20/I/N/A/ARG). Renamed `credits` → `credit_lines` / `credit_total` and `reversed` → `reversal_response` (builtin shadowing), marked framework/interface parameters as intentionally unused (`_principal` on permission-only FastAPI dependencies, `_db` on `_record_view`, `_company_name`/`_doc_number`/`_document_type` on `send_email`, `_connection`/`_path`/`_host`/`_proto` on fetch and socket fakes), removed the dead `cron` parameter from the scheduler test helper, and swapped fixture-only pytest parameters for `@pytest.mark.usefixtures`. The FakeRedis stand-in now records `ex` TTLs (asserted in the lease test) instead of silently dropping them, and the GST httpx fakes absorb extra keyword arguments via `**_kwargs`.
+
+### Verification
+`ruff check backend` clean; backend **263 passed + 1 skipped**.
+
 ## v0.9.0 — E2E coverage for revamp pages
 ### Tests
 - Playwright now asserts reachability of the pages added in the revamp: GSTR inward, ITC summary, number sequences, milestones, report runs, goods receipts, knowledge base, CSAT summary and the own-account MFA page. Suite: **12/12 passed** live.
@@ -51,5 +58,3 @@ Flag syntax validated against the exact cosign v3.1.5 binary the installer ships
 ### Added
 - **`GET /gst/inward`**: books-side inward register derived live from posted AP invoices (drafts excluded), with supplier GSTIN and CGST/SGST/IGST split by supplier-vs-company state (mirrors the outward `_tax_split` rule). Cess is not modelled on invoice lines and reports 0.00; portal GSTR-2B matching is explicitly not performed.
 - **`GET /gst/itc-summary`**: ITC available by head vs outward liability, whole-tax net payable, credit carried forward, and per-head indicative rows (head-wise set-off ordering is documented as indicative, not filing-ready).
-
-## Unreleased — [no longer needed, all items moved to v0.9.0 sections]

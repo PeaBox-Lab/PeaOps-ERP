@@ -295,10 +295,10 @@ def test_credit_note_post_and_reverse():
     posted = client.post(f"/api/v1/finance/credit-debit-notes/{note_id}/post", json={}, headers=headers)
     assert posted.status_code == 200, posted.text
     assert posted.json()["status"] == "posted"
-    reversed = client.post(f"/api/v1/finance/credit-debit-notes/{note_id}/reverse",
+    reversal_response = client.post(f"/api/v1/finance/credit-debit-notes/{note_id}/reverse",
                            json={"reversal_date": str(date.today())}, headers=headers)
-    assert reversed.status_code == 200, reversed.text
-    assert reversed.json()["status"] == "reversed"
+    assert reversal_response.status_code == 200, reversal_response.text
+    assert reversal_response.json()["status"] == "reversed"
 
 
 def test_finance_endpoints_are_tenant_scoped():

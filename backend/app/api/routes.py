@@ -2374,7 +2374,7 @@ def logout(data: LogoutRequest, db: Session = Depends(get_db)):
     return {"revoked": bool(session)}
 
 @router.get("/dsr/export")
-def dsr_export(company_id: int, username: str, db: Session = Depends(get_db), principal=Depends(require_permission("super_admin:*"))):
+def dsr_export(company_id: int, username: str, db: Session = Depends(get_db), _principal=Depends(require_permission("super_admin:*"))):
     user = db.scalar(select(User).where(User.company_id == company_id, User.username == username))
     if not user: raise HTTPException(404, "User not found")
     invoices = db.scalars(select(Invoice).where(Invoice.company_id == company_id)).all()
@@ -2386,7 +2386,7 @@ def dsr_export(company_id: int, username: str, db: Session = Depends(get_db), pr
     }
 
 @router.post("/dsr/delete")
-def dsr_delete(company_id: int, username: str, db: Session = Depends(get_db), principal=Depends(require_permission("super_admin:*"))):
+def dsr_delete(company_id: int, username: str, db: Session = Depends(get_db), _principal=Depends(require_permission("super_admin:*"))):
     user = db.scalar(select(User).where(User.company_id == company_id, User.username == username))
     if not user: raise HTTPException(404, "User not found")
     if user.username == "admin": raise HTTPException(409, "Cannot dsr-delete the system admin")
@@ -2399,7 +2399,7 @@ def dsr_delete(company_id: int, username: str, db: Session = Depends(get_db), pr
     return {"deleted": True, "username": username}
 
 @router.post("/admin/bulk-import")
-def bulk_import(company_id: int, entity: str, csv_text: str | dict = Body(...), db: Session = Depends(get_db), principal=Depends(require_permission("super_admin:*"))):
+def bulk_import(company_id: int, entity: str, csv_text: str | dict = Body(...), db: Session = Depends(get_db), _principal=Depends(require_permission("super_admin:*"))):
     # The web UI posts a JSON object {"entity": ..., "csv_text": ...}; API
     # clients historically posted the raw CSV string. Accept both.
     if isinstance(csv_text, dict):
@@ -2444,13 +2444,13 @@ def bulk_import(company_id: int, entity: str, csv_text: str | dict = Body(...), 
     return {"entity": entity, "imported": imported, "skipped": skipped, "total_rows": len(reader)}
 
 @router.get("/admin/smtp-settings")
-def get_smtp_settings(db: Session = Depends(get_db), principal=Depends(require_permission("super_admin:*"))):
+def get_smtp_settings(db: Session = Depends(get_db), _principal=Depends(require_permission("super_admin:*"))):
     obj = db.scalar(select(SmtpSetting))
     if not obj: return {"configured": False}
     return {"configured": True, "host": obj.host, "port": obj.port, "username": obj.username, "from_address": obj.from_address, "use_tls": obj.use_tls, "active": obj.active, "updated_at": obj.updated_at}
 
 @router.put("/admin/smtp-settings")
-def update_smtp_settings(data: SmtpSettingCreate, db: Session = Depends(get_db), principal=Depends(require_permission("super_admin:*"))):
+def update_smtp_settings(data: SmtpSettingCreate, db: Session = Depends(get_db), _principal=Depends(require_permission("super_admin:*"))):
     obj = db.scalar(select(SmtpSetting))
     payload = data.model_dump()
     if obj and not payload.get("password"):
@@ -2467,13 +2467,13 @@ def update_smtp_settings(data: SmtpSettingCreate, db: Session = Depends(get_db),
     return {"configured": True, "host": obj.host, "port": obj.port, "username": obj.username, "from_address": obj.from_address, "use_tls": obj.use_tls, "active": obj.active}
 
 @router.get("/admin/sso-settings")
-def get_sso_settings(db: Session = Depends(get_db), principal=Depends(require_permission("super_admin:*"))):
+def get_sso_settings(db: Session = Depends(get_db), _principal=Depends(require_permission("super_admin:*"))):
     obj = db.scalar(select(SsoSetting))
     if not obj: return {"configured": False}
     return {"configured": True, "issuer": obj.issuer, "client_id": obj.client_id, "redirect_uri": obj.redirect_uri, "scopes": obj.scopes, "company_id": obj.company_id, "active": obj.active, "updated_at": obj.updated_at}
 
 @router.put("/admin/sso-settings")
-def update_sso_settings(data: SsoSettingCreate, db: Session = Depends(get_db), principal=Depends(require_permission("super_admin:*"))):
+def update_sso_settings(data: SsoSettingCreate, db: Session = Depends(get_db), _principal=Depends(require_permission("super_admin:*"))):
     obj = db.scalar(select(SsoSetting))
     payload = data.model_dump()
     if obj and not payload.get("client_secret"):
@@ -2842,18 +2842,18 @@ def receive_work_order(work_order_id: int, data: WorkOrderReceipt, db: Session =
         raise HTTPException(409, "Procurement posting profile incomplete; configure inventory and clearing accounts")
     if cost_variance != 0 and not profile.expense_account_id:
         raise HTTPException(409, "Procurement posting profile incomplete; configure an expense account for manufacturing variances")
-    debits, credits = [], []
+    debits, credit_lines = [], []
     if produced_value > 0:
         debits.append((profile.inventory_account_id, produced_value, wo.number))
-        credits.append((profile.clearing_account_id, produced_value, wo.number))
+        credit_lines.append((profile.clearing_account_id, produced_value, wo.number))
     if cost_variance > 0:
         debits.append((profile.expense_account_id, cost_variance, wo.number))
-        credits.append((profile.clearing_account_id, cost_variance, wo.number))
+        credit_lines.append((profile.clearing_account_id, cost_variance, wo.number))
     elif cost_variance < 0:
         debits.append((profile.clearing_account_id, -cost_variance, wo.number))
-        credits.append((profile.expense_account_id, -cost_variance, wo.number))
+        credit_lines.append((profile.expense_account_id, -cost_variance, wo.number))
     entry = _post_source_journal(db, wo.company_id, date.today(), f"WOP-{wo.number[:48]}",
-                                 f"Finished goods receipt {wo.number}", debits, credits,
+                                 f"Finished goods receipt {wo.number}", debits, credit_lines,
                                  source_type="work_order_receipt", source_id=str(wo.id),
                                  actor=str(principal["sub"]))
     if entry is None: raise HTTPException(409, "Work order receipt was already posted")
@@ -3484,7 +3484,7 @@ def schedule_saved_report(report_id: int, schedule_cron: str = Query(min_length=
 # --- Phase 5: tenant provisioning ---
 @router.post("/admin/tenants")
 @router.post("/tenant/provision")
-def provision_tenant(data: TenantCreate, db: Session = Depends(get_db), principal=Depends(require_permission("super_admin:*"))):
+def provision_tenant(data: TenantCreate, db: Session = Depends(get_db), _principal=Depends(require_permission("super_admin:*"))):
     slug = data.slug.strip().lower()
     code = slug.upper()[:20]
     if db.scalar(select(Tenant).where(Tenant.slug == slug)) or db.scalar(select(Company).where(Company.code == code)):
